@@ -337,13 +337,21 @@ export function NoteCanvas({
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (event.key !== "Escape") return;
+      if (event.key === "Escape") {
+        if (selectedRef.current.size === 0) return;
+        setSelected(new Set());
+        return;
+      }
+      if (event.key !== "Delete" || disabled) return;
       if (selectedRef.current.size === 0) return;
-      setSelected(new Set());
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, [contenteditable="true"]')) return;
+      event.preventDefault();
+      deleteSelected();
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [disabled]);
 
   function commitNodes(next: CanvasNode[]) {
     const active = activeTextIdRef.current;

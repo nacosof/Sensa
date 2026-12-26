@@ -8,6 +8,9 @@ type Props = {
   cancelLabel: string;
   danger?: boolean;
   busy?: boolean;
+  skipLabel?: string;
+  skipChecked?: boolean;
+  onSkipChange?: (value: boolean) => void;
   onConfirm: () => void;
   onCancel: () => void;
 };
@@ -20,6 +23,9 @@ export function ConfirmDialog({
   cancelLabel,
   danger,
   busy,
+  skipLabel,
+  skipChecked,
+  onSkipChange,
   onConfirm,
   onCancel,
 }: Props) {
@@ -47,6 +53,17 @@ export function ConfirmDialog({
       <div className="confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title">
         <h2 id="confirm-title">{title}</h2>
         <p>{message}</p>
+        {skipLabel && onSkipChange ? (
+          <label className="confirm-skip">
+            <input
+              type="checkbox"
+              checked={skipChecked === true}
+              disabled={busy}
+              onChange={(event) => onSkipChange(event.target.checked)}
+            />
+            <span>{skipLabel}</span>
+          </label>
+        ) : null}
         <div className="confirm-actions">
           <button type="button" className="confirm-btn" disabled={busy} onClick={onCancel}>
             {cancelLabel}

@@ -68,6 +68,10 @@ export function MemoryPage() {
   const [bodySourceId, setBodySourceId] = useState<string | null>(null);
   const [filesReady, setFilesReady] = useState(false);
   const [canvasRev, setCanvasRev] = useState(0);
+  const [skipSelectedDelete, setSkipSelectedDelete] = useState(
+    () => localStorage.getItem("mmc.skipSelectedDeleteConfirm") === "1",
+  );
+  const [dontAskSelectedDelete, setDontAskSelectedDelete] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const addFilesRef = useRef<(list: FileList | File[] | null) => Promise<void>>(async () => {});
   const attachDroppedRef = useRef<(attachments: ChatAttachment[]) => Promise<void>>(async () => {});
@@ -766,7 +770,7 @@ export function MemoryPage() {
                   files={files}
                   filesReady={filesReady}
                   folders={items.map((item) => ({ id: item.id, title: item.title }))}
-                  disabled={busyId === selected.id}
+                  disabled={busyId === selected.id || lightboxIndex != null || confirm != null}
                   onTextChange={writeBodyDraft}
                   onTextCommit={() => {
                     void commitBody();
@@ -784,6 +788,11 @@ export function MemoryPage() {
                     setConfirm({ kind: "file", id: fileId });
                   }}
                   onRemoveFiles={(ids) => {
+                    if (skipSelectedDelete) {
+                      void onRemoveFiles(ids);
+                      return;
+                    }
+                    setDontAskSelectedDelete(false);
                     setConfirm({ kind: "files", ids });
                   }}
                   onMoveFile={(fileId, memoryId) => {
@@ -941,15 +950,24 @@ export function MemoryPage() {
         cancelLabel={t("memory.cancel")}
         danger
         busy={busyId != null}
+        skipLabel={confirm?.kind === "files" ? t("memory.dontAskAgain") : undefined}
+        skipChecked={dontAskSelectedDelete}
+        onSkipChange={confirm?.kind === "files" ? setDontAskSelectedDelete : undefined}
         onCancel={() => {
           if (busyId) return;
           setConfirm(null);
+          setDontAskSelectedDelete(false);
         }}
         onConfirm={() => {
           if (!confirm) return;
           if (confirm.kind === "folder") void onDelete(confirm.id);
-          else if (confirm.kind === "files") void onRemoveFiles(confirm.ids);
-          else void onRemoveFile(confirm.id);
+          else if (confirm.kind === "files") {
+            if (dontAskSelectedDelete) {
+              localStorage.setItem("mmc.skipSelectedDeleteConfirm", "1");
+              setSkipSelectedDelete(true);
+            }
+            void onRemoveFiles(confirm.ids);
+          } else void onRemoveFile(confirm.id);
         }}
       />
     </section>

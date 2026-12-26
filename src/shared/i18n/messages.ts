@@ -120,6 +120,7 @@ export type MessageKey =
   | "memory.confirmRemoveFileTitle"
   | "memory.confirmRemoveSelected"
   | "memory.confirmRemoveSelectedTitle"
+  | "memory.dontAskAgain"
   | "memory.confirmAction"
   | "memory.cancel"
   | "memory.addText"
@@ -393,6 +394,7 @@ const ru: Record<MessageKey, string> = {
   "memory.confirmRemoveFileTitle": "Удалить файл?",
   "memory.confirmRemoveSelected": "Выбранные объекты будут удалены из этой записи.",
   "memory.confirmRemoveSelectedTitle": "Удалить выбранное?",
+  "memory.dontAskAgain": "Больше не спрашивать",
   "memory.confirmAction": "Удалить",
   "memory.cancel": "Отмена",
   "memory.addText": "Добавить текст",
@@ -667,6 +669,7 @@ const en: Record<MessageKey, string> = {
   "memory.confirmRemoveFileTitle": "Delete file?",
   "memory.confirmRemoveSelected": "Selected items will be removed from this entry.",
   "memory.confirmRemoveSelectedTitle": "Delete selected?",
+  "memory.dontAskAgain": "Don't ask again",
   "memory.confirmAction": "Delete",
   "memory.cancel": "Cancel",
   "memory.addText": "Add text",
