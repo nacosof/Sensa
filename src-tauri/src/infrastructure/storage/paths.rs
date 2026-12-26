@@ -22,7 +22,7 @@ impl AppPaths {
     }
 
     pub fn db_path(&self) -> PathBuf {
-        self.db_dir().join("tandem.db")
+        self.db_dir().join("sensa.db")
     }
 
     pub fn files_dir(&self) -> PathBuf {
@@ -51,6 +51,8 @@ pub fn migrate_legacy_db(root: &Path, db_path: &Path) -> io::Result<()> {
     }
 
     let candidates = [
+        root.join("db").join("tandem.db"),
+        root.join("tandem.db"),
         root.join("db").join("memora.db"),
         root.join("memora.db"),
     ];

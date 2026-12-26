@@ -118,7 +118,7 @@ fn convert_document(path: &str, format: &str) -> Result<ConvertedDocument, Strin
         .extension()
         .and_then(|value| value.to_str())
         .unwrap_or("bin");
-    let output = std::env::temp_dir().join(format!("tandem-doc-{}.{}", Uuid::new_v4(), ext));
+    let output = std::env::temp_dir().join(format!("sensa-doc-{}.{}", Uuid::new_v4(), ext));
     std::fs::write(&output, bytes).map_err(|err| err.to_string())?;
     Ok(ConvertedDocument {
         name,
@@ -232,7 +232,7 @@ fn is_converted_temp(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
         return false;
     };
-    name.starts_with("tandem-doc-") && path.starts_with(std::env::temp_dir())
+    name.starts_with("sensa-doc-") && path.starts_with(std::env::temp_dir())
 }
 
 fn pdf_error(err: impl std::fmt::Display) -> String {
@@ -252,7 +252,7 @@ mod tests {
 
     #[test]
     fn rejects_other_document_names() {
-        let dir = std::env::temp_dir().join(format!("tandem-doc-kind-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("sensa-doc-kind-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("temp dir");
         let txt = dir.join("notes.txt");
         std::fs::write(&txt, b"hello").expect("txt");
@@ -265,14 +265,14 @@ mod tests {
 
     #[test]
     fn converts_pdf_and_docx() {
-        let dir = std::env::temp_dir().join(format!("tandem-doc-test-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("sensa-doc-test-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("temp dir");
         let pdf = dir.join("sample.pdf");
         std::fs::write(&pdf, sample_pdf()).expect("pdf");
         assert_eq!(document_kind(&pdf).expect("kind"), "pdf");
 
         let text = pdf_to_txt(&pdf).expect("txt");
-        assert!(text.contains("Tandem PDF"), "{text}");
+        assert!(text.contains("Sensa PDF"), "{text}");
 
         let docx = pdf_to_docx(&pdf).expect("docx");
         assert!(docx.starts_with(b"PK"), "docx zip");
@@ -309,7 +309,7 @@ mod tests {
     }
 
     fn sample_pdf_pages(pages: usize) -> Vec<u8> {
-        let content = "BT /F1 18 Tf 40 100 Td (Tandem PDF) Tj ET";
+        let content = "BT /F1 18 Tf 40 100 Td (Sensa PDF) Tj ET";
         let kids = (0..pages)
             .map(|index| format!("{} 0 R", 3 + index * 2))
             .collect::<Vec<_>>()
@@ -375,7 +375,7 @@ mod tests {
                 "word/document.xml",
                 r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-<w:body><w:p><w:r><w:t>Tandem DOCX</w:t></w:r></w:p></w:body>
+<w:body><w:p><w:r><w:t>Sensa DOCX</w:t></w:r></w:p></w:body>
 </w:document>"#,
             ),
         ];

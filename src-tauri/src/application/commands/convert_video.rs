@@ -85,7 +85,7 @@ pub async fn save_converted_video(path: String, name: String) -> Result<Option<S
 fn preview_video(app: tauri::AppHandle, path: PathBuf) -> Result<PickedVideo, String> {
     ensure_video_file(&path)?;
     let ffmpeg = find_ffmpeg(&app)?;
-    let thumb = std::env::temp_dir().join(format!("tandem-video-preview-{}.jpg", Uuid::new_v4()));
+    let thumb = std::env::temp_dir().join(format!("sensa-video-preview-{}.jpg", Uuid::new_v4()));
     let output = Command::new(&ffmpeg)
         .args(["-nostdin", "-hide_banner", "-y", "-ss", "0.1", "-i"])
         .arg(&path)
@@ -120,7 +120,7 @@ fn convert_video(app: &tauri::AppHandle, path: &str, format: &str) -> Result<Con
         .filter(|value| !value.is_empty())
         .unwrap_or("video");
     let name = format!("{stem}.{format}");
-    let output = std::env::temp_dir().join(format!("tandem-video-{}.{}", Uuid::new_v4(), format));
+    let output = std::env::temp_dir().join(format!("sensa-video-{}.{}", Uuid::new_v4(), format));
     let mut command = Command::new(&ffmpeg);
     command
         .args(["-nostdin", "-hide_banner", "-y", "-i"])
@@ -164,7 +164,7 @@ fn encode_args(format: &str) -> Vec<&'static str> {
 }
 
 pub(crate) fn find_ffmpeg(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    if let Ok(explicit) = std::env::var("TANDEM_FFMPEG") {
+    if let Ok(explicit) = std::env::var("SENSA_FFMPEG") {
         let path = PathBuf::from(explicit);
         if path.is_file() {
             return Ok(path);
@@ -257,7 +257,7 @@ fn is_converted_temp(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
         return false;
     };
-    name.starts_with("tandem-video-") && path.starts_with(std::env::temp_dir())
+    name.starts_with("sensa-video-") && path.starts_with(std::env::temp_dir())
 }
 
 fn ffmpeg_error(stderr: &[u8]) -> String {
@@ -294,7 +294,7 @@ mod tests {
     #[test]
     fn converts_sample_video_to_requested_formats() {
         let ffmpeg = locate_ffmpeg_for_test().expect("ffmpeg");
-        let dir = std::env::temp_dir().join(format!("tandem-video-test-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("sensa-video-test-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("temp dir");
         let source = dir.join("sample.mp4");
         let made = Command::new(&ffmpeg)

@@ -213,7 +213,7 @@ fn load_image_bytes(bytes: &[u8], name: &str) -> Result<DynamicImage, String> {
     match image::load_from_memory(bytes) {
         Ok(image) => Ok(image),
         Err(err) => {
-            let temp = std::env::temp_dir().join(format!("tandem-convert-{}", safe_name(name)));
+            let temp = std::env::temp_dir().join(format!("sensa-convert-{}", safe_name(name)));
             std::fs::write(&temp, bytes).map_err(|write_err| write_err.to_string())?;
             let decoded = decode_fallback(&temp);
             let _ = std::fs::remove_file(&temp);
@@ -245,7 +245,7 @@ fn decode_fallback(path: &Path) -> Result<DynamicImage, String> {
     }
     #[cfg(target_os = "macos")]
     {
-        let out = std::env::temp_dir().join(format!("tandem-preview-{}.png", safe_name(&file_name(path))));
+        let out = std::env::temp_dir().join(format!("sensa-preview-{}.png", safe_name(&file_name(path))));
         let status = std::process::Command::new("sips")
             .args(["-s", "format", "png", &path.display().to_string(), "--out"])
             .arg(&out)
@@ -314,7 +314,7 @@ mod tests {
                 assert!(text.contains("<svg"));
             } else if format == "avif" {
                 assert!(bytes.windows(4).any(|chunk| chunk == b"ftyp"), "avif");
-                let temp = std::env::temp_dir().join("tandem-test.avif");
+                let temp = std::env::temp_dir().join("sensa-test.avif");
                 std::fs::write(&temp, &bytes).expect("write avif");
                 load_image_path(&temp).unwrap_or_else(|err| panic!("avif: {err}"));
                 let _ = std::fs::remove_file(&temp);

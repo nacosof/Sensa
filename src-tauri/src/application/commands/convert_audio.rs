@@ -101,7 +101,7 @@ fn convert_audio(app: &tauri::AppHandle, path: &str, format: &str) -> Result<Con
         .filter(|value| !value.is_empty())
         .unwrap_or("audio");
     let name = format!("{stem}.{format}");
-    let output = std::env::temp_dir().join(format!("tandem-audio-{}.{}", Uuid::new_v4(), format));
+    let output = std::env::temp_dir().join(format!("sensa-audio-{}.{}", Uuid::new_v4(), format));
     let mut command = Command::new(&ffmpeg);
     command
         .args(["-nostdin", "-hide_banner", "-y", "-i"])
@@ -158,7 +158,7 @@ fn is_converted_temp(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
         return false;
     };
-    name.starts_with("tandem-audio-") && path.starts_with(std::env::temp_dir())
+    name.starts_with("sensa-audio-") && path.starts_with(std::env::temp_dir())
 }
 
 fn ffmpeg_error(stderr: &[u8]) -> String {
@@ -195,7 +195,7 @@ mod tests {
     #[test]
     fn converts_sample_audio_to_requested_formats() {
         let ffmpeg = locate_ffmpeg_for_test().expect("ffmpeg");
-        let dir = std::env::temp_dir().join(format!("tandem-audio-test-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("sensa-audio-test-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("temp dir");
         let source = dir.join("sample.wav");
         let made = Command::new(&ffmpeg)

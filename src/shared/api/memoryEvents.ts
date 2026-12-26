@@ -1,4 +1,4 @@
-const EVENT = "tandem:memory-changed";
+const EVENT = "sensa:memory-changed";
 
 export function notifyMemoryChanged() {
   window.dispatchEvent(new Event(EVENT));

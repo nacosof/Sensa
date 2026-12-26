@@ -35,7 +35,7 @@ const emptySettings: S3Settings = {
   bucket: "",
   accessKey: "",
   secretKey: "",
-  prefix: "tandem",
+  prefix: "sensa",
 };
 
 function isTauri(): boolean {

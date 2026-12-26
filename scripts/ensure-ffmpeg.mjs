@@ -73,7 +73,7 @@ async function downloadWindowsArmFfmpeg(destination) {
     throw new Error(`ffmpeg download failed: ${response.status} ${url}`);
   }
 
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tandem-ffmpeg-"));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sensa-ffmpeg-"));
   const zipPath = path.join(tmp, "ffmpeg.zip");
   try {
     await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(zipPath));

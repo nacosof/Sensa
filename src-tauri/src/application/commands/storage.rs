@@ -131,7 +131,7 @@ fn normalize(mut settings: S3Settings) -> Result<S3Settings, String> {
         .take(80)
         .collect();
     if settings.prefix.is_empty() {
-        settings.prefix = "tandem".into();
+        settings.prefix = "sensa".into();
     }
     if settings.bucket_url.is_empty() {
         return Err("Укажи S3 URL.".into());

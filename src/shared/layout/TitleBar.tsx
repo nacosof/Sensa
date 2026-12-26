@@ -102,7 +102,7 @@ export function TitleBar({ navCollapsed, onToggleNav }: TitleBarProps) {
           <img className="title-bar-logo" src="/logo-mark.png" alt="" width={20} height={20} draggable={false} />
         </span>
         <span className="title-bar-name" data-tauri-drag-region>
-          Tandem
+          Sensa
         </span>
       </div>
       <div className="title-bar-spacer" data-tauri-drag-region />

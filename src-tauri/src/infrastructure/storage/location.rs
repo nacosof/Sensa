@@ -68,8 +68,10 @@ pub fn relocate(state: &AppState, next_root: PathBuf) -> Result<StorageLocation,
     if next_root.starts_with(&current.root) || current.root.starts_with(&next_root) {
         return Err("Новая папка не должна быть внутри текущей папки хранения.".into());
     }
-    if next_root.join("db").join("tandem.db").exists() {
-        return Err("В этой папке уже есть данные Tandem.".into());
+    if next_root.join("db").join("sensa.db").exists()
+        || next_root.join("db").join("tandem.db").exists()
+    {
+        return Err("В этой папке уже есть данные Sensa.".into());
     }
 
     fs::create_dir_all(&next_root).map_err(|e| format!("Не удалось создать папку: {e}"))?;
@@ -125,7 +127,7 @@ fn same_path(left: &Path, right: &Path) -> bool {
 }
 
 fn ensure_writable(root: &Path) -> Result<(), String> {
-    let probe = root.join(".tandem-write-check");
+    let probe = root.join(".sensa-write-check");
     fs::write(&probe, b"ok").map_err(|_| "В эту папку нельзя записывать.".to_string())?;
     let _ = fs::remove_file(probe);
     Ok(())

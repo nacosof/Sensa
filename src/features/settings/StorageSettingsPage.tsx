@@ -24,7 +24,7 @@ const empty: S3Settings = {
   bucket: "",
   accessKey: "",
   secretKey: "",
-  prefix: "tandem",
+  prefix: "sensa",
 };
 
 function hasConnection(settings: S3Settings) {

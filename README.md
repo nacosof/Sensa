@@ -3,12 +3,12 @@
 </p>
 
 <h1 align="center">
-  Tandem<br />
+  Sensa<br />
   <small>Your memory. Your AI. Your control.</small>
 </h1>
 
 <p align="center">
-  <img src="public/logo.png" alt="Tandem" width="140" height="140" />
+  <img src="public/logo.png" alt="Sensa" width="140" height="140" />
 </p>
 
 <h3 align="center">
@@ -33,7 +33,7 @@ Save materials from different sources, ask questions against your knowledge base
 
 ### Download
 
-Ready installers are on the [GitHub releases](https://github.com/nacosof/Tandem/releases/latest) page.
+Ready installers are on the [GitHub releases](https://github.com/nacosof/Sensa/releases/latest) page.
 
 - Mac with Apple silicon: the `.dmg` file with `aarch64` in the name
 - Mac with an Intel processor: the `.dmg` file with `x64` in the name
@@ -41,7 +41,7 @@ Ready installers are on the [GitHub releases](https://github.com/nacosof/Tandem/
 - Windows 32-bit: the `-setup.exe` file with `x86` in the name
 - Windows ARM64: the `-setup.exe` file with `arm64` in the name
 
-On Mac, open the `.dmg` and drag Tandem into Applications. On Windows, run the installer.
+On Mac, open the `.dmg` and drag Sensa into Applications. On Windows, run the installer.
 
 ### Run from source
 

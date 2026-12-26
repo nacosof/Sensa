@@ -413,7 +413,7 @@ mod tests {
                 mime: "image/jpeg".into(),
                 size_bytes: 12,
                 sha256: "abc".into(),
-                rel_path: "s3:tandem/files/file-1.jpg".into(),
+                rel_path: "s3:sensa/files/file-1.jpg".into(),
                 created_at: "2026-01-02T00:00:00Z".into(),
                 memory_id: "folder-1".into(),
                 updated_at: "2026-01-02T00:00:00Z".into(),
@@ -424,7 +424,7 @@ mod tests {
         assert_eq!(merged.items.len(), 1);
         assert_eq!(merged.items[0].title, "Отдых");
         assert_eq!(merged.files.len(), 1);
-        assert_eq!(merged.files[0].rel_path, "s3:tandem/files/file-1.jpg");
+        assert_eq!(merged.files[0].rel_path, "s3:sensa/files/file-1.jpg");
     }
 
     #[test]

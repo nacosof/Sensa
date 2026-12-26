@@ -52,8 +52,8 @@ pub async fn test_connection(config: &S3Settings) -> Result<(), String> {
     if !config.configured() {
         return Err("Заполни S3 URL, название бакета, регион, ключ и секрет.".into());
     }
-    let key = object_key(config, ".tandem-check");
-    let body = b"tandem";
+    let key = object_key(config, ".sensa-check");
+    let body = b"sensa";
     put_object(config, &key, body, "text/plain").await?;
     let read = get_object(config, &key).await?;
     delete_object(config, &key).await?;
@@ -630,7 +630,7 @@ mod tests {
 
     #[test]
     fn encodes_object_key_segments() {
-        assert_eq!(encode_key("tandem/files/a b.png"), "tandem/files/a%20b.png");
+        assert_eq!(encode_key("sensa/files/a b.png"), "sensa/files/a%20b.png");
     }
 
     #[test]
@@ -640,10 +640,10 @@ mod tests {
             bucket: "my-bucket".into(),
             ..S3Settings::default()
         };
-        let (url, host, uri) = object_target(&config, "tandem/files/a.png", Addressing::Path).unwrap();
+        let (url, host, uri) = object_target(&config, "sensa/files/a.png", Addressing::Path).unwrap();
         assert_eq!(host, "storage.yandexcloud.net");
-        assert_eq!(uri, "/my-bucket/tandem/files/a.png");
-        assert_eq!(url, "https://storage.yandexcloud.net/my-bucket/tandem/files/a.png");
+        assert_eq!(uri, "/my-bucket/sensa/files/a.png");
+        assert_eq!(url, "https://storage.yandexcloud.net/my-bucket/sensa/files/a.png");
     }
 
     #[test]
@@ -727,10 +727,10 @@ mod tests {
             ..S3Settings::default()
         };
         let (url, host, uri) =
-            object_target(&config, "tandem/files/a.png", Addressing::Virtual).unwrap();
+            object_target(&config, "sensa/files/a.png", Addressing::Virtual).unwrap();
         assert_eq!(host, "my-bucket.nyc3.digitaloceanspaces.com");
-        assert_eq!(uri, "/tandem/files/a.png");
-        assert_eq!(url, "https://my-bucket.nyc3.digitaloceanspaces.com/tandem/files/a.png");
+        assert_eq!(uri, "/sensa/files/a.png");
+        assert_eq!(url, "https://my-bucket.nyc3.digitaloceanspaces.com/sensa/files/a.png");
         assert_eq!(
             addressing_order(&config),
             vec![Addressing::Virtual, Addressing::Path]
@@ -776,10 +776,10 @@ mod tests {
             ..S3Settings::default()
         };
         let (url, host, uri) =
-            object_target(&config, "tandem/files/a.png", Addressing::Virtual).unwrap();
+            object_target(&config, "sensa/files/a.png", Addressing::Virtual).unwrap();
         assert_eq!(host, "my-bucket.s3.ru-1.storage.selcloud.ru");
-        assert_eq!(uri, "/tandem/files/a.png");
-        assert_eq!(url, "https://my-bucket.s3.ru-1.storage.selcloud.ru/tandem/files/a.png");
+        assert_eq!(uri, "/sensa/files/a.png");
+        assert_eq!(url, "https://my-bucket.s3.ru-1.storage.selcloud.ru/sensa/files/a.png");
         assert_eq!(
             addressing_order(&config),
             vec![Addressing::Virtual, Addressing::Path]

@@ -23,7 +23,7 @@ impl Default for S3Settings {
             bucket: String::new(),
             access_key: String::new(),
             secret_key: String::new(),
-            prefix: "tandem".into(),
+            prefix: "sensa".into(),
         }
     }
 }

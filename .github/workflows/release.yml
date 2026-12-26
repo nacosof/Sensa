@@ -69,17 +69,17 @@ jobs:
           APPLE_SIGNING_IDENTITY: ${{ startsWith(matrix.platform, 'macos') && '-' || '' }}
         with:
           tagName: v__VERSION__
-          releaseName: Tandem v__VERSION__
+          releaseName: Sensa v__VERSION__
           releaseBody: |
             Скачай установщик для своей системы.
 
-            - Mac с чипом Apple: `Tandem_*_aarch64.dmg`
-            - Mac с процессором Intel: `Tandem_*_x64.dmg`
-            - Windows 64-bit: `Tandem_*_x64-setup.exe`
-            - Windows 32-bit: `Tandem_*_x86-setup.exe`
-            - Windows ARM64: `Tandem_*_arm64-setup.exe`
+            - Mac с чипом Apple: `Sensa_*_aarch64.dmg`
+            - Mac с процессором Intel: `Sensa_*_x64.dmg`
+            - Windows 64-bit: `Sensa_*_x64-setup.exe`
+            - Windows 32-bit: `Sensa_*_x86-setup.exe`
+            - Windows ARM64: `Sensa_*_arm64-setup.exe`
 
-            На Mac открой `.dmg` и перетащи Tandem в Applications.
+            На Mac открой `.dmg` и перетащи Sensa в Applications.
             На Windows запусти `-setup.exe`.
 
             Если macOS предупредит при первом запуске, открой Системные настройки → Конфиденциальность и безопасность → Всё равно открыть.
@@ -88,13 +88,13 @@ jobs:
 
             Download the installer for your system.
 
-            - Mac with Apple silicon: `Tandem_*_aarch64.dmg`
-            - Mac with an Intel processor: `Tandem_*_x64.dmg`
-            - Windows 64-bit: `Tandem_*_x64-setup.exe`
-            - Windows 32-bit: `Tandem_*_x86-setup.exe`
-            - Windows ARM64: `Tandem_*_arm64-setup.exe`
+            - Mac with Apple silicon: `Sensa_*_aarch64.dmg`
+            - Mac with an Intel processor: `Sensa_*_x64.dmg`
+            - Windows 64-bit: `Sensa_*_x64-setup.exe`
+            - Windows 32-bit: `Sensa_*_x86-setup.exe`
+            - Windows ARM64: `Sensa_*_arm64-setup.exe`
 
-            On Mac, open the `.dmg` and drag Tandem into Applications.
+            On Mac, open the `.dmg` and drag Sensa into Applications.
             On Windows, run the `-setup.exe` installer.
 
             If macOS warns on first launch, open System Settings → Privacy & Security → Open Anyway.

@@ -5655,6 +5655,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "sensa"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "hmac",
+ "image",
+ "office2pdf",
+ "pdf_oxide",
+ "reqwest 0.12.28",
+ "rfd",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tauri",
+ "tauri-build",
+ "tokio",
+ "uuid",
+ "zip",
+]
+
+[[package]]
 name = "serde"
 version = "1.0.229"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6275,29 +6298,6 @@ dependencies = [
  "serde",
  "slotmap",
  "smallvec",
-]
-
-[[package]]
-name = "tandem"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "chrono",
- "hmac",
- "image",
- "office2pdf",
- "pdf_oxide",
- "reqwest 0.12.28",
- "rfd",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tauri",
- "tauri-build",
- "tokio",
- "uuid",
- "zip",
 ]
 
 [[package]]
