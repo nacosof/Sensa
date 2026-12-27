@@ -1,5 +1,5 @@
 use crate::infrastructure::sqlite;
-use crate::infrastructure::storage::AppPaths;
+use crate::infrastructure::storage::{migrate_legacy_db, AppPaths};
 use crate::state::AppState;
 use rusqlite::Connection;
 use serde::Serialize;
@@ -65,13 +65,11 @@ pub fn relocate(state: &AppState, next_root: PathBuf) -> Result<StorageLocation,
     if same_path(&current.root, &next_root) {
         return current_location(state);
     }
+    if has_library(&next_root) {
+        return attach_existing(state, next_root);
+    }
     if next_root.starts_with(&current.root) || current.root.starts_with(&next_root) {
         return Err("Новая папка не должна быть внутри текущей папки хранения.".into());
-    }
-    if next_root.join("db").join("sensa.db").exists()
-        || next_root.join("db").join("tandem.db").exists()
-    {
-        return Err("В этой папке уже есть данные Sensa.".into());
     }
 
     fs::create_dir_all(&next_root).map_err(|e| format!("Не удалось создать папку: {e}"))?;
@@ -102,6 +100,48 @@ pub fn relocate(state: &AppState, next_root: PathBuf) -> Result<StorageLocation,
         }
         Err(error) => {
             let _ = remove_copied_library(&next_root);
+            let conn = sqlite::open(&current.db_path()).map_err(|e| e.to_string())?;
+            *db = conn;
+            Err(error)
+        }
+    }
+}
+
+fn has_library(root: &Path) -> bool {
+    let db = root.join("db");
+    db.join("sensa.db").exists() || db.join("tandem.db").exists() || db.join("memora.db").exists()
+}
+
+fn attach_existing(state: &AppState, next_root: PathBuf) -> Result<StorageLocation, String> {
+    ensure_writable(&next_root)?;
+    let current = state.current_paths()?;
+    let mut db = state.db.lock().map_err(|e| e.to_string())?;
+    db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+        .map_err(|e| format!("Не удалось подготовить базу: {e}"))?;
+    let placeholder = Connection::open_in_memory().map_err(|e| e.to_string())?;
+    let old = std::mem::replace(&mut *db, placeholder);
+    drop(old);
+
+    let open_result = AppPaths::ensure(next_root.clone())
+        .map_err(|e| format!("Не удалось открыть папку: {e}"))
+        .and_then(|next_paths| {
+            migrate_legacy_db(&next_root, &next_paths.db_path())
+                .map_err(|e| format!("Не удалось открыть базу: {e}"))?;
+            let conn = sqlite::open(&next_paths.db_path()).map_err(|e| e.to_string())?;
+            Ok((next_paths, conn))
+        });
+
+    match open_result {
+        Ok((next_paths, conn)) => {
+            *db = conn;
+            let mut paths = state.paths.lock().map_err(|e| e.to_string())?;
+            *paths = next_paths;
+            drop(paths);
+            drop(db);
+            write_pointer(&state.default_root, &next_root)?;
+            current_location(state)
+        }
+        Err(error) => {
             let conn = sqlite::open(&current.db_path()).map_err(|e| e.to_string())?;
             *db = conn;
             Err(error)

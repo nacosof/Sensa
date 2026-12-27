@@ -165,7 +165,6 @@ export type MessageKey =
   | "storage.location"
   | "storage.locationDefault"
   | "storage.locationPick"
-  | "storage.locationReset"
   | "storage.locationSaved"
   | "storage.locationMissing"
   | "storage.bucketUrl"
@@ -439,7 +438,6 @@ const ru: Record<MessageKey, string> = {
   "storage.location": "Путь хранения файлов",
   "storage.locationDefault": "Стандартная папка приложения",
   "storage.locationPick": "Выбрать папку",
-  "storage.locationReset": "Стандартный путь",
   "storage.locationSaved": "Путь сохранения изменён.",
   "storage.locationMissing": "Выбранный диск сейчас недоступен.",
   "storage.bucketUrl": "S3 URL",
@@ -714,7 +712,6 @@ const en: Record<MessageKey, string> = {
   "storage.location": "File storage path",
   "storage.locationDefault": "Default app folder",
   "storage.locationPick": "Choose folder",
-  "storage.locationReset": "Default location",
   "storage.locationSaved": "Save location changed.",
   "storage.locationMissing": "The selected disk is unavailable.",
   "storage.bucketUrl": "S3 URL",

@@ -6,7 +6,6 @@ import {
   moveFilesToS3,
   parseBucketUrl,
   pickStorageFolder,
-  resetStorageLocation,
   saveStorageSettings,
   setStorageLocation,
   testStorageSettings,
@@ -56,8 +55,11 @@ export function StorageSettingsPage() {
   const [settings, setSettings] = useState<S3Settings>(empty);
   const [savedSettings, setSavedSettings] = useState<S3Settings>(empty);
   const [location, setLocation] = useState<StorageLocation | null>(null);
+  const [pathDraft, setPathDraft] = useState("");
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
+  const pathDraftRef = useRef("");
+  const busyRef = useRef(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showAccess, setShowAccess] = useState(false);
@@ -66,6 +68,10 @@ export function StorageSettingsPage() {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const connected = isConnected(savedSettings, saved);
+
+  useEffect(() => {
+    busyRef.current = busy;
+  }, [busy]);
 
   useEffect(() => {
     Promise.all([getStorageSettings(), getStorageLocation()])
@@ -80,6 +86,8 @@ export function StorageSettingsPage() {
         setSaved(nextSaved);
         setFormOpen(false);
         setLocation(nextLocation);
+        pathDraftRef.current = nextLocation.path;
+        setPathDraft(nextLocation.path);
       })
       .catch((err) => setError(err instanceof Error ? err.message : String(err)));
   }, []);
@@ -228,8 +236,43 @@ export function StorageSettingsPage() {
     }
   }
 
+  function writePathDraft(value: string) {
+    pathDraftRef.current = value;
+    setPathDraft(value);
+  }
+
+  function writeBusy(value: boolean) {
+    busyRef.current = value;
+    setBusy(value);
+  }
+
+  async function applyPath(raw: string) {
+    const path = raw.trim().replace(/^"(.*)"$/, "$1").trim();
+    const current = location?.path ?? "";
+    if (busyRef.current) return;
+    if (!path || path === current) {
+      writePathDraft(current);
+      return;
+    }
+    writeBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const next = await setStorageLocation(path);
+      setLocation(next);
+      writePathDraft(next.path);
+      setMessage(t("storage.locationSaved"));
+    } catch (err) {
+      writePathDraft(current);
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      writeBusy(false);
+    }
+  }
+
   async function onPickFolder() {
-    setBusy(true);
+    if (busyRef.current) return;
+    writeBusy(true);
     setError(null);
     setMessage(null);
     try {
@@ -237,26 +280,12 @@ export function StorageSettingsPage() {
       if (!picked) return;
       const next = await setStorageLocation(picked);
       setLocation(next);
+      writePathDraft(next.path);
       setMessage(t("storage.locationSaved"));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusy(false);
-    }
-  }
-
-  async function onResetFolder() {
-    setBusy(true);
-    setError(null);
-    setMessage(null);
-    try {
-      const next = await resetStorageLocation();
-      setLocation(next);
-      setMessage(t("storage.locationSaved"));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
+      writeBusy(false);
     }
   }
 
@@ -269,7 +298,29 @@ export function StorageSettingsPage() {
             {connected ? t("storage.notInUse") : t("storage.inUse")}
           </span>
         </div>
-        <p className="storage-path">{location?.path || t("storage.locationDefault")}</p>
+        <input
+          className="storage-path"
+          value={pathDraft}
+          placeholder={t("storage.locationDefault")}
+          disabled={busy}
+          spellCheck={false}
+          onChange={(event) => writePathDraft(event.target.value)}
+          onPaste={(event) => {
+            const text = event.clipboardData.getData("text").trim().replace(/^"(.*)"$/, "$1").trim();
+            if (!text) return;
+            event.preventDefault();
+            writePathDraft(text);
+            void applyPath(text);
+          }}
+          onBlur={() => {
+            void applyPath(pathDraftRef.current);
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter") return;
+            event.preventDefault();
+            event.currentTarget.blur();
+          }}
+        />
         {location && !location.available ? (
           <p className="api-error">{t("storage.locationMissing")}</p>
         ) : null}
@@ -277,11 +328,6 @@ export function StorageSettingsPage() {
           <button type="button" disabled={busy} onClick={onPickFolder}>
             {t("storage.locationPick")}
           </button>
-          {location?.custom ? (
-            <button type="button" disabled={busy} onClick={onResetFolder}>
-              {t("storage.locationReset")}
-            </button>
-          ) : null}
         </div>
       </section>
 

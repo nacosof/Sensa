@@ -114,11 +114,6 @@ pub fn set_storage_location(
     storage::relocate(state.inner(), PathBuf::from(path.trim()))
 }
 
-#[tauri::command]
-pub fn reset_storage_location(state: State<'_, AppState>) -> Result<StorageLocation, String> {
-    storage::relocate(state.inner(), state.default_root.clone())
-}
-
 fn normalize(mut settings: S3Settings) -> Result<S3Settings, String> {
     settings.bucket_url = settings.bucket_url.trim().trim_end_matches('/').to_string();
     settings.access_key = settings.access_key.trim().to_string();

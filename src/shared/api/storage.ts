@@ -178,8 +178,3 @@ export function setStorageLocation(path: string) {
   }
   return invoke<StorageLocation>("set_storage_location", { path });
 }
-
-export function resetStorageLocation() {
-  if (!isTauri()) return Promise.resolve(previewLocation);
-  return invoke<StorageLocation>("reset_storage_location");
-}

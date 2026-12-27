@@ -339,6 +339,9 @@
 }
 
 .storage-path {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
   margin: 0;
   padding: 10px 12px;
   border: 1px solid var(--line);
@@ -347,7 +350,11 @@
   color: var(--ink);
   font-size: 12px;
   line-height: 1.4;
-  overflow-wrap: anywhere;
+  outline: none;
+}
+
+.storage-path:focus {
+  border-color: var(--accent);
 }
 
 .storage-s3 {
