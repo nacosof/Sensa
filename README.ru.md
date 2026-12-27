@@ -58,3 +58,11 @@ npm run tauri dev
 | Desktop | Tauri 2 |
 | Интерфейс | TypeScript + React |
 | База | SQLite |
+
+### Поддержать автора
+
+| Способ | Реквизиты |
+| :--- | :--- |
+| TRC20 | `TJ5xVZ74QUvUvLY7QdNR97Bk4zJn2mnniZ` |
+
+Спасибо.
