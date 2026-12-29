@@ -19,12 +19,12 @@ pub use file_repo::{
     set_file_memory_id, set_file_remote_path, update_file_rel_path, upsert_memory_file,
 };
 pub use memory_repo::{
-    delete_item, get_item, insert_item, list_item_stamps, list_items, rename_item, search_items,
-    update_item_body, update_item_tags, upsert_item,
+    get_item, insert_item, list_history_items, list_item_stamps, list_items, mark_item_deleted,
+    rename_item, search_history_items, update_item_body, update_item_tags, upsert_item,
 };
 pub use sync_repo::{list_tombstones, remember_deleted};
 pub use provider_repo::{
-    clear_active_provider_id, delete_config, get_active_provider_id, get_config, list_configs,
-    set_active_provider_id, upsert_config,
+    clear_active_provider_id, delete_config, empty_config, get_active_provider_id, get_config_by_id,
+    insert_config, list_configs, resolve_active_config, set_active_provider_id, update_config,
 };
 pub use settings_repo::{get_setting, set_setting};

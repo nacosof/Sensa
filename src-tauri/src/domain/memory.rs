@@ -11,6 +11,8 @@ pub struct MemoryItem {
     pub related: String,
     #[serde(default)]
     pub tags: String,
+    #[serde(default)]
+    pub deleted_at: String,
 }
 
 #[derive(Debug, Deserialize)]

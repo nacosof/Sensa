@@ -17,7 +17,7 @@ const THEME_COPY: Record<
   laguna: { name: "settings.theme.laguna", desc: "settings.theme.lagunaDesc" },
 };
 
-function ThemePreview({ theme }: { theme: ThemeId }) {
+export function ThemePreview({ theme }: { theme: ThemeId }) {
   return (
     <div className={`theme-swatch is-${theme}`} aria-hidden="true">
       <div className="theme-swatch-bar">

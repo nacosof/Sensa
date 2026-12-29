@@ -13,6 +13,7 @@ export function getSettings() {
       locale: null,
       theme: null,
       localeChosen: false,
+      setupDone: false,
     });
   }
   return invoke<AppSettings>("get_settings");
@@ -22,18 +23,25 @@ export function setModel(model: string) {
   return invoke<AppSettings>("set_model", { model });
 }
 
-export function setPreferences(input: { locale?: Locale; theme?: ThemeId; localeChosen?: boolean }) {
+export function setPreferences(input: {
+  locale?: Locale;
+  theme?: ThemeId;
+  localeChosen?: boolean;
+  setupDone?: boolean;
+}) {
   if (!isTauri()) {
     return Promise.resolve<AppSettings>({
       model: "GPT-4o",
       locale: input.locale ?? null,
       theme: input.theme ?? null,
       localeChosen: input.localeChosen ?? false,
+      setupDone: input.setupDone ?? false,
     });
   }
   return invoke<AppSettings>("set_preferences", {
     locale: input.locale ?? null,
     theme: input.theme ?? null,
     localeChosen: input.localeChosen ?? null,
+    setupDone: input.setupDone ?? null,
   });
 }

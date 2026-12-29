@@ -486,7 +486,14 @@
   overflow: visible;
 }
 
-.storage-hint,
+.storage-hint {
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
 .storage-field-hint {
   margin: 0;
   color: var(--muted);
@@ -557,6 +564,14 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+.api-actions .storage-move > button:disabled {
+  cursor: default;
+}
+
+.api-actions .storage-move > button:disabled.is-busy {
+  cursor: wait;
 }
 
 .storage-help {

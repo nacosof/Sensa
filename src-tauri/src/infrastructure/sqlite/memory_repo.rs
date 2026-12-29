@@ -22,8 +22,8 @@ pub fn insert_item(conn: &Connection, item: &MemoryItem) -> Result<(), rusqlite:
 
 pub fn upsert_item(conn: &Connection, item: &MemoryItem, updated_at: &str) -> Result<(), rusqlite::Error> {
     conn.execute(
-        "INSERT INTO memory_items (id, kind, title, body, created_at, related, tags, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        "INSERT INTO memory_items (id, kind, title, body, created_at, related, tags, deleted_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
          ON CONFLICT(id) DO UPDATE SET
            kind = excluded.kind,
            title = excluded.title,
@@ -31,6 +31,7 @@ pub fn upsert_item(conn: &Connection, item: &MemoryItem, updated_at: &str) -> Re
            created_at = excluded.created_at,
            related = excluded.related,
            tags = excluded.tags,
+           deleted_at = excluded.deleted_at,
            updated_at = excluded.updated_at",
         params![
             item.id,
@@ -40,6 +41,7 @@ pub fn upsert_item(conn: &Connection, item: &MemoryItem, updated_at: &str) -> Re
             item.created_at,
             item.related,
             item.tags,
+            item.deleted_at,
             updated_at
         ],
     )?;
@@ -48,11 +50,11 @@ pub fn upsert_item(conn: &Connection, item: &MemoryItem, updated_at: &str) -> Re
 
 pub fn list_item_stamps(conn: &Connection) -> Result<Vec<(MemoryItem, String)>, rusqlite::Error> {
     let mut stmt = conn.prepare(
-        "SELECT id, kind, title, body, created_at, related, tags, updated_at
+        "SELECT id, kind, title, body, created_at, related, tags, deleted_at, updated_at
          FROM memory_items",
     )?;
     let rows = stmt
-        .query_map([], |row| Ok((map_item(row)?, row.get::<_, String>(7)?)))?
+        .query_map([], |row| Ok((map_item(row)?, row.get::<_, String>(8)?)))?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
 }
@@ -69,12 +71,30 @@ pub fn list_items(
     conn: &Connection,
     kind: Option<&str>,
 ) -> Result<Vec<MemoryItem>, rusqlite::Error> {
+    list_items_filtered(conn, kind, false)
+}
+
+pub fn list_history_items(conn: &Connection) -> Result<Vec<MemoryItem>, rusqlite::Error> {
+    list_items_filtered(conn, None, true)
+}
+
+fn list_items_filtered(
+    conn: &Connection,
+    kind: Option<&str>,
+    include_deleted: bool,
+) -> Result<Vec<MemoryItem>, rusqlite::Error> {
+    let sql = if include_deleted {
+        "SELECT id, kind, title, body, created_at, related, tags, deleted_at
+         FROM memory_items
+         ORDER BY created_at DESC"
+    } else {
+        "SELECT id, kind, title, body, created_at, related, tags, deleted_at
+         FROM memory_items
+         WHERE trim(deleted_at) = ''
+         ORDER BY created_at DESC"
+    };
     if let Some(kind) = kind.filter(|k| !k.is_empty() && *k != "all") {
-        let mut stmt = conn.prepare(
-            "SELECT id, kind, title, body, created_at, related, tags
-             FROM memory_items
-             ORDER BY created_at DESC",
-        )?;
+        let mut stmt = conn.prepare(sql)?;
         let needle = kind.trim().to_lowercase();
         let rows = stmt
             .query_map([], map_item)?
@@ -85,11 +105,7 @@ pub fn list_items(
             .collect());
     }
 
-    let mut stmt = conn.prepare(
-        "SELECT id, kind, title, body, created_at, related, tags
-         FROM memory_items
-         ORDER BY created_at DESC",
-    )?;
+    let mut stmt = conn.prepare(sql)?;
     let rows = stmt
         .query_map([], map_item)?
         .collect::<Result<Vec<_>, _>>()?;
@@ -97,12 +113,29 @@ pub fn list_items(
 }
 
 pub fn search_items(conn: &Connection, query: &str) -> Result<Vec<MemoryItem>, rusqlite::Error> {
+    search_items_filtered(conn, query, false)
+}
+
+pub fn search_history_items(conn: &Connection, query: &str) -> Result<Vec<MemoryItem>, rusqlite::Error> {
+    search_items_filtered(conn, query, true)
+}
+
+fn search_items_filtered(
+    conn: &Connection,
+    query: &str,
+    include_deleted: bool,
+) -> Result<Vec<MemoryItem>, rusqlite::Error> {
     let tokens = search_tokens(query);
     if tokens.is_empty() {
         return Ok(Vec::new());
     }
 
-    let mut scored = list_items(conn, None)?
+    let source = if include_deleted {
+        list_history_items(conn)?
+    } else {
+        list_items(conn, None)?
+    };
+    let mut scored = source
         .into_iter()
         .filter_map(|item| {
             let hay = format!(
@@ -163,8 +196,8 @@ fn plain_body(body: &str) -> String {
 
 pub fn get_item(conn: &Connection, id: &str) -> Result<Option<MemoryItem>, rusqlite::Error> {
     let mut stmt = conn.prepare(
-        "SELECT id, kind, title, body, created_at, related, tags
-         FROM memory_items WHERE id = ?1",
+        "SELECT id, kind, title, body, created_at, related, tags, deleted_at
+         FROM memory_items WHERE id = ?1 AND trim(deleted_at) = ''",
     )?;
     let mut rows = stmt.query(params![id])?;
     if let Some(row) = rows.next()? {
@@ -172,6 +205,16 @@ pub fn get_item(conn: &Connection, id: &str) -> Result<Option<MemoryItem>, rusql
     } else {
         Ok(None)
     }
+}
+
+pub fn mark_item_deleted(conn: &Connection, id: &str, deleted_at: &str) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "UPDATE memory_items
+         SET deleted_at = ?1, updated_at = ?1
+         WHERE id = ?2 AND trim(deleted_at) = ''",
+        params![deleted_at, id],
+    )?;
+    Ok(())
 }
 
 pub fn delete_item(conn: &Connection, id: &str) -> Result<(), rusqlite::Error> {
@@ -212,5 +255,6 @@ fn map_item(row: &rusqlite::Row<'_>) -> Result<MemoryItem, rusqlite::Error> {
         created_at: row.get(4)?,
         related: row.get(5)?,
         tags: row.get(6)?,
+        deleted_at: row.get(7)?,
     })
 }

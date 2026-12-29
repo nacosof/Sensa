@@ -18,11 +18,11 @@ pub async fn ask_memory(state: State<'_, AppState>, query: String) -> Result<Ask
     let timeline = timeline_range(&query, now);
     let (matched, catalog, provider) = {
         let conn = state.db.lock().map_err(|e| e.to_string())?;
-        let catalog = sqlite::list_items(&conn, None).map_err(|e| e.to_string())?;
+        let catalog = sqlite::list_history_items(&conn).map_err(|e| e.to_string())?;
         let matched = if let Some(range) = timeline.as_ref() {
             timeline_matches(&catalog, range, &query)
         } else {
-            sqlite::search_items(&conn, &query).map_err(|e| e.to_string())?
+            sqlite::search_history_items(&conn, &query).map_err(|e| e.to_string())?
         };
         let provider = active_provider(&conn)?;
         (matched, catalog, provider)
@@ -43,7 +43,10 @@ pub async fn ask_memory(state: State<'_, AppState>, query: String) -> Result<Ask
         return Ok(AskResult {
             query,
             answer: fallback,
-            items: matched,
+            items: matched
+                .into_iter()
+                .filter(|item| item.deleted_at.trim().is_empty())
+                .collect(),
         });
     };
 
@@ -67,6 +70,7 @@ pub async fn ask_memory(state: State<'_, AppState>, query: String) -> Result<Ask
                 "Ты помогаешь искать по личной памяти и Timeline. Сейчас {today}.\n\
                  У каждой записи указано время сохранения.\n\
                  Если пользователь спрашивает, что сохранено сегодня, вчера, позавчера или в другой день, отвечай по этому времени.\n\
+                 Удалённые записи остаются в истории: скажи, что они удалены, и что в них было.\n\
                  Ответь на запрос пользователя по записям ниже.\n\
                  Если подходящих записей нет, скажи об этом прямо и ничего не выдумывай.\n\
                  Отвечай на языке пользователя.\n\
@@ -97,7 +101,10 @@ pub async fn ask_memory(state: State<'_, AppState>, query: String) -> Result<Ask
         } else {
             picked
         }
-    };
+    }
+    .into_iter()
+    .filter(|item| item.deleted_at.trim().is_empty())
+    .collect::<Vec<_>>();
 
     let answer = if answer.is_empty() || (timeline.is_some() && !matched.is_empty() && looks_unaware(&answer)) {
         if let Some(range) = timeline.as_ref() {
@@ -122,13 +129,12 @@ fn active_provider(
     conn: &rusqlite::Connection,
 ) -> Result<Option<(crate::domain::provider::ProviderMeta, crate::domain::provider::ProviderConfig)>, String>
 {
-    let Some(active_id) = sqlite::get_active_provider_id(conn).map_err(|e| e.to_string())? else {
+    let Some(config) = sqlite::resolve_active_config(conn).map_err(|e| e.to_string())? else {
         return Ok(None);
     };
-    let Some(meta) = find_meta(&active_id) else {
+    let Some(meta) = find_meta(&config.provider_id) else {
         return Ok(None);
     };
-    let config = sqlite::get_config(conn, &active_id).map_err(|e| e.to_string())?;
     if meta.key_required && config.api_key.trim().is_empty() {
         return Ok(None);
     }
@@ -217,11 +223,11 @@ pub async fn chat_memory(
             .map_err(|e| e.to_string())?
             .ok_or_else(|| "Чат не найден.".to_string())?;
 
-        let active_id = sqlite::get_active_provider_id(&conn)
+        let config = sqlite::resolve_active_config(&conn)
             .map_err(|e| e.to_string())?
             .ok_or_else(|| "Сначала выбери активного провайдера в настройках API.".to_string())?;
-        let meta = find_meta(&active_id).ok_or_else(|| "Неизвестный провайдер.".to_string())?;
-        let config = sqlite::get_config(&conn, &active_id).map_err(|e| e.to_string())?;
+        let meta =
+            find_meta(&config.provider_id).ok_or_else(|| "Неизвестный провайдер.".to_string())?;
         if meta.key_required && config.api_key.trim().is_empty() {
             return Err("У активного провайдера нет API-ключа.".into());
         }
@@ -266,11 +272,11 @@ pub async fn chat_memory(
         } else {
             message.clone()
         };
-        let catalog = sqlite::list_items(&conn, None).map_err(|e| e.to_string())?;
+        let catalog = sqlite::list_history_items(&conn).map_err(|e| e.to_string())?;
         let mut items = if let Some(range) = timeline_range(&search_seed, Local::now()) {
             timeline_matches(&catalog, &range, &search_seed)
         } else {
-            sqlite::search_items(&conn, &search_seed).map_err(|e| e.to_string())?
+            sqlite::search_history_items(&conn, &search_seed).map_err(|e| e.to_string())?
         };
         if timeline_range(&search_seed, Local::now()).is_none() && items.len() < 4 {
             for item in catalog.into_iter().take(8) {
@@ -315,6 +321,7 @@ pub async fn chat_memory(
         "Ты личный ассистент. У тебя есть доступ к локальной памяти пользователя и Timeline.\n\
          Сейчас {today}. У каждой записи указано время сохранения.\n\
          Если пользователь спрашивает, что сохранено сегодня, вчера, позавчера или в другой день, отвечай по этому времени.\n\
+         Удалённые записи остаются в истории: скажи, что они удалены, и что в них было.\n\
          Используй записи только если они реально помогают ответить на текущий вопрос.\n\
          Не предлагай случайные темы из памяти и не упоминай название приложения.\n\
          Если в памяти нет нужного — скажи об этом прямо.\n\
@@ -366,7 +373,13 @@ pub async fn chat_memory(
         }
     }
 
-    Ok(ChatResult { answer, items })
+    Ok(ChatResult {
+        answer,
+        items: items
+            .into_iter()
+            .filter(|item| item.deleted_at.trim().is_empty())
+            .collect(),
+    })
 }
 
 fn compose_user_payload(
@@ -537,9 +550,14 @@ fn memory_context(items: &[MemoryItem], body_limit: usize) -> String {
         .map(|item| {
             let body: String = plain_memory_body(&item.body).chars().take(body_limit).collect();
             format!(
-                "- id={} | сохранено {} | {} | теги: {} | {}",
+                "- id={} | сохранено {}{} | {} | теги: {} | {}",
                 item.id,
                 saved_label(item),
+                if item.deleted_at.trim().is_empty() {
+                    ""
+                } else {
+                    " | удалено"
+                },
                 item.title,
                 if item.tags.trim().is_empty() {
                     "нет"
@@ -674,7 +692,13 @@ fn timeline_listing(range: &TimelineRange, items: &[MemoryItem], query: &str) ->
         format!("{title} сохранено:")
     }];
     for item in items.iter().take(40) {
-        lines.push(format!("- {} ({})", item.title, saved_label(item)));
+        if item.deleted_at.trim().is_empty() {
+            lines.push(format!("- {} ({})", item.title, saved_label(item)));
+        } else if english {
+            lines.push(format!("- {} ({}, deleted)", item.title, saved_label(item)));
+        } else {
+            lines.push(format!("- {} ({}, удалено)", item.title, saved_label(item)));
+        }
     }
     lines.join("\n")
 }
@@ -766,6 +790,7 @@ mod tests {
             created_at: created_at.to_rfc3339(),
             related: String::new(),
             tags: String::new(),
+            deleted_at: String::new(),
         }
     }
 

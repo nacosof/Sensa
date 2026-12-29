@@ -25,6 +25,10 @@ export function listMemory(kind?: string) {
   return invoke<MemoryItem[]>("list_memory", { kind: kind ?? null });
 }
 
+export function listTimeline() {
+  return invoke<MemoryItem[]>("list_timeline");
+}
+
 export function getMemory(id: string) {
   return invoke<MemoryItem>("get_memory", { id });
 }

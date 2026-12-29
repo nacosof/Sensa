@@ -151,8 +151,8 @@ export function moveFilesToS3() {
 }
 
 const previewLocation: StorageLocation = {
-  path: "",
-  defaultPath: "",
+  path: "Default app folder",
+  defaultPath: "Default app folder",
   custom: false,
   available: true,
 };

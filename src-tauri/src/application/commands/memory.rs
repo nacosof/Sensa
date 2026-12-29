@@ -24,6 +24,12 @@ pub fn list_memory(
 }
 
 #[tauri::command]
+pub fn list_timeline(state: State<'_, AppState>) -> Result<Vec<MemoryItem>, String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    sqlite::list_history_items(&conn).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub fn get_memory(state: State<'_, AppState>, id: String) -> Result<MemoryItem, String> {
     let conn = state.db.lock().map_err(|e| e.to_string())?;
     sqlite::get_item(&conn, &id)
@@ -80,7 +86,7 @@ pub async fn delete_memory(state: State<'_, AppState>, id: String) -> Result<(),
             .filter(|path| !path.is_empty())
             .collect::<Vec<_>>();
         sqlite::delete_files_for_memory(&conn, &id).map_err(|e| e.to_string())?;
-        sqlite::delete_item(&conn, &id).map_err(|e| e.to_string())?;
+        sqlite::mark_item_deleted(&conn, &id, &deleted_at).map_err(|e| e.to_string())?;
         rel_paths
     };
     for rel in rel_paths {
@@ -101,6 +107,7 @@ pub async fn add_memory(state: State<'_, AppState>, item: NewMemoryItem) -> Resu
         created_at: Utc::now().to_rfc3339(),
         related: item.related,
         tags: if tags.is_empty() { "vault".into() } else { tags },
+        deleted_at: String::new(),
     };
     {
         let conn = state.db.lock().map_err(|e| e.to_string())?;

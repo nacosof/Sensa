@@ -184,6 +184,11 @@
   transition: none;
 }
 
+body.is-side-nav-resizing,
+body.is-side-nav-resizing * {
+  cursor: ew-resize !important;
+}
+
 .side-nav.is-collapsed {
   border-right-color: transparent;
   opacity: 0;
@@ -285,7 +290,7 @@
   right: -2px;
   width: 4px;
   height: 100%;
-  cursor: col-resize;
+  cursor: ew-resize;
   z-index: 2;
   background: transparent;
 }

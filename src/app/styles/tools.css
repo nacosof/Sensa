@@ -225,6 +225,10 @@
   overflow: auto;
 }
 
+.tools-modal.is-uuid {
+  width: min(400px, 100%);
+}
+
 .tools-field {
   display: grid;
   gap: 6px;
@@ -232,7 +236,7 @@
   color: var(--muted);
 }
 
-.tools-field input,
+.tools-field input:not([type="range"]),
 .tools-field textarea {
   width: 100%;
   border: 1px solid var(--line);
@@ -250,14 +254,69 @@
   min-height: 72px;
 }
 
+.tools-field textarea.is-short {
+  resize: none;
+  min-height: 0;
+  height: 40px;
+}
+
+.tools-field input[type="number"] {
+  appearance: textfield;
+}
+
+.tools-field input[type="number"]::-webkit-inner-spin-button,
+.tools-field input[type="number"]::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
 .tools-field input[type="range"] {
-  padding: 0;
+  appearance: none;
+  width: 100%;
   height: 32px;
-  border: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  accent-color: var(--ink);
+  outline: none;
+  box-shadow: none;
+}
+
+.tools-field input[type="range"]:hover,
+.tools-field input[type="range"]:focus,
+.tools-field input[type="range"]:focus-visible,
+.tools-field input[type="range"]:active {
+  border: none;
+  outline: none;
+  box-shadow: none;
   background: transparent;
 }
 
-.tools-field input:focus,
+.tools-field input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--ink) 0%,
+    var(--ink) var(--range-progress, 0%),
+    var(--line) var(--range-progress, 0%),
+    var(--line) 100%
+  );
+}
+
+.tools-field input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ink);
+}
+
+.tools-field input:not([type="range"]):focus,
 .tools-field textarea:focus {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
 }
@@ -276,13 +335,28 @@
   gap: 6px;
 }
 
+.tools-checks input[type="checkbox"] {
+  accent-color: var(--ink);
+}
+
 .tools-output {
-  margin: 0;
-  padding: 10px 12px;
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px 4px 4px 12px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: color-mix(in srgb, var(--bg) 70%, var(--surface));
   color: var(--ink);
+}
+
+.tools-output p,
+.tools-output pre {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  padding: 6px 0;
   font: inherit;
   font-size: 13px;
   white-space: pre-wrap;
@@ -291,13 +365,60 @@
   overflow: auto;
 }
 
+.tools-output .tools-icon-btn {
+  flex: none;
+}
+
+.tools-icon-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.tools-icon-btn svg {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.tools-icon-btn:hover:not(:disabled) {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+
+.tools-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 .tools-preview {
+  position: relative;
   display: grid;
   place-items: center;
   min-height: 160px;
   border: 1px dashed var(--line);
   border-radius: 14px;
-  padding: 12px;
+  padding: 40px 12px 12px;
+}
+
+.tools-preview-actions {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
 }
 
 .tools-preview img {

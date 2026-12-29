@@ -15,6 +15,7 @@ export type ProviderMeta = {
 };
 
 export type ProviderConfig = {
+  id: string;
   providerId: string;
   apiKey: string;
   baseUrl: string;
@@ -37,6 +38,7 @@ export type ActiveProviderInfo = {
 };
 
 export type SaveProviderInput = {
+  id?: string | null;
   providerId: string;
   apiKey: string;
   baseUrl: string;
@@ -49,6 +51,10 @@ export type ProviderTestResult = {
   ok: boolean;
   message: string;
 };
+
+export function listProviderCatalog() {
+  return invoke<ProviderMeta[]>("list_provider_catalog");
+}
 
 export function listProviders() {
   return invoke<ProviderStatus[]>("list_providers");

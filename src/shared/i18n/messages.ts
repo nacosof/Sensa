@@ -49,6 +49,9 @@ export type MessageKey =
   | "api.pickProvider"
   | "api.delete"
   | "api.deleted"
+  | "api.add"
+  | "api.confirmDeleteKeyTitle"
+  | "api.confirmDeleteKey"
   | "ask.search"
   | "ask.chat"
   | "ask.chats"
@@ -89,6 +92,7 @@ export type MessageKey =
   | "timeline.chats"
   | "timeline.docs"
   | "timeline.loading"
+  | "timeline.deleted"
   | "memory.title"
   | "memory.empty"
   | "memory.subtitle"
@@ -295,7 +299,7 @@ const ru: Record<MessageKey, string> = {
   "settings.storage": "Хранилище",
   "settings.language": "Язык",
   "settings.languageHint": "Интерфейс приложения",
-  "settings.theme": "Тема",
+  "settings.theme": "Оформление",
   "settings.themeHint": "Палитра интерфейса",
   "settings.theme.laguna": "Laguna",
   "settings.theme.lagunaDesc": "Тёплый тёмный фон и лагунный акцент",
@@ -322,6 +326,9 @@ const ru: Record<MessageKey, string> = {
   "api.pickProvider": "Выбери провайдера слева.",
   "api.delete": "Удалить",
   "api.deleted": "Удалено.",
+  "api.add": "Добавить ещё",
+  "api.confirmDeleteKeyTitle": "Точно удалить ключ?",
+  "api.confirmDeleteKey": "Ключ исчезнет из приложения.",
   "ask.search": "Поиск",
   "ask.chat": "Чат",
   "ask.chats": "Чаты",
@@ -362,6 +369,7 @@ const ru: Record<MessageKey, string> = {
   "timeline.chats": "Переписки",
   "timeline.docs": "Документы",
   "timeline.loading": "Загрузка…",
+  "timeline.deleted": "Удалено",
   "memory.title": "Память",
   "memory.empty": "В памяти пока пусто. Добавь первую запись.",
   "memory.subtitle": "Библиотека записей и файлов.",
@@ -434,7 +442,7 @@ const ru: Record<MessageKey, string> = {
   "capture.saving": "Сохраняю…",
   "capture.saved": "Сохранено",
   "capture.empty": "Добавь текст или файл.",
-  "storage.hint": "Подключи своё S3. Папки и файлы появятся на любом компьютере с этим бакетом.",
+  "storage.hint": "Подключи своё S3",
   "storage.location": "Путь хранения файлов",
   "storage.locationDefault": "Стандартная папка приложения",
   "storage.locationPick": "Выбрать папку",
@@ -596,6 +604,9 @@ const en: Record<MessageKey, string> = {
   "api.pickProvider": "Select a provider on the left.",
   "api.delete": "Delete",
   "api.deleted": "Deleted.",
+  "api.add": "Add another",
+  "api.confirmDeleteKeyTitle": "Delete this key?",
+  "api.confirmDeleteKey": "The key will be removed from the app.",
   "ask.search": "Search",
   "ask.chat": "Chat",
   "ask.chats": "Chats",
@@ -636,6 +647,7 @@ const en: Record<MessageKey, string> = {
   "timeline.chats": "Chats",
   "timeline.docs": "Documents",
   "timeline.loading": "Loading…",
+  "timeline.deleted": "Deleted",
   "memory.title": "Memory",
   "memory.empty": "Memory is empty. Add the first entry.",
   "memory.subtitle": "Library of entries and files.",
@@ -708,7 +720,7 @@ const en: Record<MessageKey, string> = {
   "capture.saving": "Saving…",
   "capture.saved": "Saved",
   "capture.empty": "Add text or a file.",
-  "storage.hint": "Connect your own S3. Folders and files will appear on every computer that uses this bucket.",
+  "storage.hint": "Connect your own S3",
   "storage.location": "File storage path",
   "storage.locationDefault": "Default app folder",
   "storage.locationPick": "Choose folder",

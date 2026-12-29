@@ -767,10 +767,10 @@ export function AskPage() {
                 </button>
                 {configured.map((item) => {
                   const label = `${item.meta.name} · ${item.config.model || item.meta.defaultModel}`;
-                  const selected = active?.meta.id === item.meta.id;
+                  const selected = active?.config.id === item.config.id;
                   return (
                     <div
-                      key={item.meta.id}
+                      key={item.config.id}
                       className={`ask-provider-row${selected ? " is-selected" : ""}`}
                     >
                       <button
@@ -778,14 +778,14 @@ export function AskPage() {
                         role="option"
                         aria-selected={selected}
                         className="ask-menu-item"
-                        onClick={() => onPickProvider(item.meta.id)}
+                        onClick={() => onPickProvider(item.config.id)}
                       >
                         {label}
                       </button>
                       <IconDelete
                         aria-label={`${t("api.delete")} ${item.meta.name}`}
                         title={t("api.delete")}
-                        onClick={() => onDeleteProvider(item.meta.id)}
+                        onClick={() => onDeleteProvider(item.config.id)}
                       />
                     </div>
                   );

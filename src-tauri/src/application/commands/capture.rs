@@ -59,6 +59,7 @@ pub async fn capture_memory(
         created_at: Utc::now().to_rfc3339(),
         related: String::new(),
         tags,
+        deleted_at: String::new(),
     };
 
     {
@@ -116,13 +117,12 @@ fn active_provider(
 ) -> Result<Option<(crate::domain::provider::ProviderMeta, crate::domain::provider::ProviderConfig)>, String>
 {
     let conn = state.db.lock().map_err(|e| e.to_string())?;
-    let Some(active_id) = sqlite::get_active_provider_id(&conn).map_err(|e| e.to_string())? else {
+    let Some(config) = sqlite::resolve_active_config(&conn).map_err(|e| e.to_string())? else {
         return Ok(None);
     };
-    let Some(meta) = find_meta(&active_id) else {
+    let Some(meta) = find_meta(&config.provider_id) else {
         return Ok(None);
     };
-    let config = sqlite::get_config(&conn, &active_id).map_err(|e| e.to_string())?;
     if meta.key_required && config.api_key.trim().is_empty() {
         return Ok(None);
     }

@@ -24,6 +24,8 @@ pub struct MemoryCatalog {
     pub deleted_items: Vec<Tombstone>,
     #[serde(default)]
     pub deleted_files: Vec<Tombstone>,
+    #[serde(default)]
+    pub deleted_item_records: Vec<CatalogItem>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -37,6 +39,8 @@ pub struct CatalogItem {
     pub related: String,
     pub tags: String,
     pub updated_at: String,
+    #[serde(default)]
+    pub deleted_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -120,10 +124,11 @@ async fn upload_local_memory_files(
 
 fn snapshot(state: &AppState) -> Result<MemoryCatalog, String> {
     let conn = state.db.lock().map_err(|e| e.to_string())?;
-    let items = sqlite::list_item_stamps(&conn)
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .map(|(item, updated_at)| CatalogItem {
+    let stamped = sqlite::list_item_stamps(&conn).map_err(|e| e.to_string())?;
+    let mut items = Vec::new();
+    let mut deleted_item_records = Vec::new();
+    for (item, updated_at) in stamped {
+        let record = CatalogItem {
             id: item.id,
             kind: item.kind,
             title: item.title,
@@ -132,8 +137,14 @@ fn snapshot(state: &AppState) -> Result<MemoryCatalog, String> {
             related: item.related,
             tags: item.tags,
             updated_at,
-        })
-        .collect();
+            deleted_at: item.deleted_at,
+        };
+        if record.deleted_at.trim().is_empty() {
+            items.push(record);
+        } else {
+            deleted_item_records.push(record);
+        }
+    }
     let files = sqlite::list_memory_file_records(&conn)
         .map_err(|e| e.to_string())?
         .into_iter()
@@ -168,6 +179,7 @@ fn snapshot(state: &AppState) -> Result<MemoryCatalog, String> {
             .into_iter()
             .map(|(id, deleted_at)| Tombstone { id, deleted_at })
             .collect(),
+        deleted_item_records,
     })
 }
 
@@ -209,11 +221,32 @@ pub fn merge_catalogs(local: &MemoryCatalog, remote: Option<&MemoryCatalog>) -> 
     let deleted_file_at = stamp_map(&deleted_files);
 
     let mut items: HashMap<String, CatalogItem> = HashMap::new();
-    for item in local.items.iter().chain(remote.items.iter()) {
-        if deleted_item_at
+    let mut deleted_item_records: HashMap<String, CatalogItem> = HashMap::new();
+    for item in local
+        .items
+        .iter()
+        .chain(remote.items.iter())
+        .chain(local.deleted_item_records.iter())
+        .chain(remote.deleted_item_records.iter())
+    {
+        let tombstoned = deleted_item_at
             .get(&item.id)
-            .is_some_and(|deleted_at| deleted_at >= &item.updated_at)
-        {
+            .is_some_and(|deleted_at| deleted_at >= &item.updated_at);
+        let deleted = tombstoned || !item.deleted_at.trim().is_empty();
+        if deleted {
+            let mut record = item.clone();
+            if record.deleted_at.trim().is_empty() {
+                record.deleted_at = deleted_item_at
+                    .get(&item.id)
+                    .cloned()
+                    .unwrap_or_else(|| item.updated_at.clone());
+            }
+            match deleted_item_records.get(&item.id) {
+                Some(current) if current.updated_at >= record.updated_at => {}
+                _ => {
+                    deleted_item_records.insert(item.id.clone(), record);
+                }
+            }
             continue;
         }
         match items.get(&item.id) {
@@ -222,6 +255,9 @@ pub fn merge_catalogs(local: &MemoryCatalog, remote: Option<&MemoryCatalog>) -> 
                 items.insert(item.id.clone(), item.clone());
             }
         }
+    }
+    for id in items.keys() {
+        deleted_item_records.remove(id);
     }
 
     let live_items: HashSet<String> = items.keys().cloned().collect();
@@ -251,6 +287,7 @@ pub fn merge_catalogs(local: &MemoryCatalog, remote: Option<&MemoryCatalog>) -> 
         files: files.into_values().collect(),
         deleted_items,
         deleted_files,
+        deleted_item_records: deleted_item_records.into_values().collect(),
     }
 }
 
@@ -297,7 +334,20 @@ fn apply_catalog(state: &AppState, catalog: &MemoryCatalog) -> Result<(), String
             for file in files {
                 let _ = sqlite::delete_file(&conn, &file.id);
             }
-            sqlite::delete_item(&conn, &item.id).map_err(|e| e.to_string())?;
+            let deleted_at = catalog
+                .deleted_items
+                .iter()
+                .find(|tombstone| tombstone.id == item.id)
+                .map(|tombstone| tombstone.deleted_at.clone())
+                .or_else(|| {
+                    catalog
+                        .deleted_item_records
+                        .iter()
+                        .find(|record| record.id == item.id)
+                        .map(|record| record.deleted_at.clone())
+                })
+                .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+            sqlite::mark_item_deleted(&conn, &item.id, &deleted_at).map_err(|e| e.to_string())?;
         }
     }
     for item in &catalog.items {
@@ -311,6 +361,31 @@ fn apply_catalog(state: &AppState, catalog: &MemoryCatalog) -> Result<(), String
                 created_at: item.created_at.clone(),
                 related: item.related.clone(),
                 tags: item.tags.clone(),
+                deleted_at: String::new(),
+            },
+            &item.updated_at,
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    for item in &catalog.deleted_item_records {
+        if keep_items.contains(&item.id) {
+            continue;
+        }
+        sqlite::upsert_item(
+            &conn,
+            &MemoryItem {
+                id: item.id.clone(),
+                kind: item.kind.clone(),
+                title: item.title.clone(),
+                body: item.body.clone(),
+                created_at: item.created_at.clone(),
+                related: item.related.clone(),
+                tags: item.tags.clone(),
+                deleted_at: if item.deleted_at.trim().is_empty() {
+                    item.updated_at.clone()
+                } else {
+                    item.deleted_at.clone()
+                },
             },
             &item.updated_at,
         )
@@ -392,6 +467,7 @@ mod tests {
             related: String::new(),
             tags: "фото".into(),
             updated_at: updated_at.into(),
+            deleted_at: String::new(),
         }
     }
 
@@ -446,5 +522,7 @@ mod tests {
         };
         let merged = merge_catalogs(&local, Some(&remote));
         assert!(merged.items.is_empty());
+        assert_eq!(merged.deleted_item_records.len(), 1);
+        assert_eq!(merged.deleted_item_records[0].title, "Отдых");
     }
 }

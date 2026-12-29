@@ -83,6 +83,9 @@ export function MemoryPage() {
   const dropPointRef = useRef<DropPoint | null>(null);
   selectedIdRef.current = selectedId;
   filesReadyRef.current = filesReady;
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const selectedReady = Boolean(selectedId && items.some((item) => item.id === selectedId));
   captureOpenRef.current = captureOpen;
   const quietSaveTimerRef = useRef<number | null>(null);
   const quietSavingRef = useRef(false);
@@ -158,6 +161,7 @@ export function MemoryPage() {
         return next;
       }, { replace: true });
     }
+    if (!selectedReady) return;
     setFilesReady(false);
     let cancelled = false;
     listMemoryFiles(selectedId)
@@ -166,9 +170,11 @@ export function MemoryPage() {
         writeFiles(list);
         setFilesReady(true);
         prefetchMedia(list.map((file) => file.id));
+        const item = itemsRef.current.find((entry) => entry.id === selectedId);
+        const source = item ? item.body : bodyDraftRef.current;
         writeBodyDraft(
           normalizeNoteBody(
-            sanitizeNoteBody(bodyDraftRef.current),
+            sanitizeNoteBody(source),
             list.map((file) => file.id),
           ),
         );
@@ -181,7 +187,7 @@ export function MemoryPage() {
     return () => {
       cancelled = true;
     };
-  }, [selectedId]);
+  }, [selectedId, selectedReady]);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -212,11 +218,17 @@ export function MemoryPage() {
   const selectedBodyId = selected?.id ?? null;
 
   if (selectedBodyId !== bodySourceId) {
+    const keepLoadedFiles =
+      bodySourceId == null &&
+      selectedBodyId != null &&
+      filesRef.current.length > 0;
     setBodySourceId(selectedBodyId);
     dropPointRef.current = null;
-    filesRef.current = [];
-    setFiles([]);
-    setFilesReady(false);
+    if (!keepLoadedFiles) {
+      filesRef.current = [];
+      setFiles([]);
+      setFilesReady(false);
+    }
     const nextBody = selected ? sanitizeNoteBody(selected.body) : "";
     bodyDraftRef.current = nextBody;
     setBodyDraft(nextBody);

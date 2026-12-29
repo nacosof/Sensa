@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { listMemory, listMemoryFiles, readStoredFile, syncMemory } from "../../shared/api/memory";
+import { listMemoryFiles, listTimeline, readStoredFile, syncMemory } from "../../shared/api/memory";
 import type { MemoryItem } from "../../shared/api/types";
 import { useT } from "../../shared/i18n/useT";
 import { itemTags, tagMark } from "../../shared/memoryTags";
@@ -44,7 +44,7 @@ export function TimelinePage() {
     setLoading(true);
     syncMemory()
       .catch(() => undefined)
-      .then(() => listMemory())
+      .then(() => listTimeline())
       .then((list) => {
         if (!alive) return;
         setItems(list);
@@ -69,7 +69,7 @@ export function TimelinePage() {
 
     async function loadPreviews() {
       const next: Record<string, string> = {};
-      const candidates = items.slice(0, 60);
+      const candidates = items.filter((item) => !item.deletedAt).slice(0, 60);
       await Promise.all(
         candidates.map(async (item) => {
           try {
@@ -163,6 +163,36 @@ export function TimelinePage() {
               {dayItems.map((item) => {
                 const text = cleanBody(item.body);
                 const tags = itemTags(item);
+                const deleted = Boolean(item.deletedAt);
+                const body = (
+                  <>
+                    <div className="tl-item-top">
+                      <strong>{item.title}</strong>
+                      <time dateTime={item.createdAt}>{timeOfDay(item.createdAt, locale)}</time>
+                    </div>
+                    <div className="kind">
+                      {deleted
+                        ? `${tags.map((tag) => tagMark(tag, t)).join(", ")} · ${t("timeline.deleted")}`
+                        : tags.map((tag) => tagMark(tag, t)).join(", ")}
+                    </div>
+                    {previews[item.id] ? (
+                      <img className="tl-photo" src={previews[item.id]} alt={item.title} />
+                    ) : (
+                      text && <p>{text}</p>
+                    )}
+                  </>
+                );
+                if (deleted) {
+                  return (
+                    <div
+                      className="tl-item is-deleted"
+                      data-kind={tags[0] ?? "vault"}
+                      key={item.id}
+                    >
+                      {body}
+                    </div>
+                  );
+                }
                 return (
                   <button
                     type="button"
@@ -171,18 +201,7 @@ export function TimelinePage() {
                     key={item.id}
                     onClick={() => navigate(`/memory?id=${encodeURIComponent(item.id)}`)}
                   >
-                    <div className="tl-item-top">
-                      <strong>{item.title}</strong>
-                      <time dateTime={item.createdAt}>{timeOfDay(item.createdAt, locale)}</time>
-                    </div>
-                    <div className="kind">
-                      {tags.map((tag) => tagMark(tag, t)).join(", ")}
-                    </div>
-                    {previews[item.id] ? (
-                      <img className="tl-photo" src={previews[item.id]} alt={item.title} />
-                    ) : (
-                      text && <p>{text}</p>
-                    )}
+                    {body}
                   </button>
                 );
               })}

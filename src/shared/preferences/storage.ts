@@ -1,7 +1,6 @@
 import type { Locale, Preferences, ThemeId } from "./types";
 
 const KEY = "mmc.preferences";
-const DEFAULT_LOCALE: Locale = "en";
 const DEFAULT_THEME: ThemeId = "mono";
 
 type StoredPreferences = Partial<Preferences> & {
@@ -16,9 +15,20 @@ function isTheme(value: unknown): value is ThemeId {
   return value === "laguna" || value === "mono" || value === "paper";
 }
 
+export function detectSystemLocale(): Locale {
+  const candidates =
+    typeof navigator === "undefined"
+      ? []
+      : [...(navigator.languages ?? []), navigator.language];
+  const primary = candidates.find((item) => typeof item === "string" && item.trim()) ?? "";
+  const tag = primary.trim().toLowerCase();
+  if (tag === "ru" || tag.startsWith("ru-")) return "ru";
+  return "en";
+}
+
 export function defaultPreferences(): Preferences {
   return {
-    locale: DEFAULT_LOCALE,
+    locale: detectSystemLocale(),
     theme: DEFAULT_THEME,
   };
 }

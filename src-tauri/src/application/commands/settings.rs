@@ -13,11 +13,16 @@ fn read_settings(conn: &rusqlite::Connection) -> Result<AppSettings, String> {
         .map_err(|e| e.to_string())?
         .as_deref()
         == Some("1");
+    let setup_done = sqlite::get_setting(conn, "setup_done")
+        .map_err(|e| e.to_string())?
+        .as_deref()
+        == Some("1");
     Ok(AppSettings {
         model,
         locale,
         theme,
         locale_chosen,
+        setup_done,
     })
 }
 
@@ -54,6 +59,7 @@ pub fn set_preferences(
     locale: Option<String>,
     theme: Option<String>,
     locale_chosen: Option<bool>,
+    setup_done: Option<bool>,
 ) -> Result<AppSettings, String> {
     let conn = state.db.lock().map_err(|e| e.to_string())?;
     if let Some(locale) = locale {
@@ -66,6 +72,10 @@ pub fn set_preferences(
     }
     if let Some(locale_chosen) = locale_chosen {
         sqlite::set_setting(&conn, "locale_chosen", if locale_chosen { "1" } else { "0" })
+            .map_err(|e| e.to_string())?;
+    }
+    if let Some(setup_done) = setup_done {
+        sqlite::set_setting(&conn, "setup_done", if setup_done { "1" } else { "0" })
             .map_err(|e| e.to_string())?;
     }
     read_settings(&conn)

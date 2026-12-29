@@ -68,6 +68,7 @@ export function StorageSettingsPage() {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const connected = isConnected(savedSettings, saved);
+  const showForm = !saved || formOpen;
 
   useEffect(() => {
     busyRef.current = busy;
@@ -332,7 +333,7 @@ export function StorageSettingsPage() {
       </section>
 
     <section className="storage-s3">
-      {formOpen ? null : (
+      {saved && !formOpen ? (
       <div className="storage-s3-status" ref={menuRef}>
         <div className="storage-s3-copy">
           <strong>{t("storage.s3Title")}</strong>
@@ -366,12 +367,12 @@ export function StorageSettingsPage() {
           </div>
         ) : null}
       </div>
-      )}
+      ) : null}
 
       <div
-        className={`storage-s3-panel${formOpen ? " is-open" : ""}`}
-        aria-hidden={!formOpen}
-        inert={!formOpen ? true : undefined}
+        className={`storage-s3-panel${showForm ? " is-open" : ""}`}
+        aria-hidden={!showForm}
+        inert={!showForm ? true : undefined}
       >
         <div className="storage-s3-panel-inner">
     <form className="api-form storage-form" onSubmit={onSave}>
@@ -464,7 +465,12 @@ export function StorageSettingsPage() {
           {t("storage.test")}
         </button>
         <span className="storage-move">
-          <button type="button" disabled={busy || !settings.enabled} onClick={onMove}>
+          <button
+            type="button"
+            className={busy ? "is-busy" : undefined}
+            disabled={busy || !settings.enabled}
+            onClick={onMove}
+          >
             {t("storage.move")}
           </button>
           <span className="storage-help">

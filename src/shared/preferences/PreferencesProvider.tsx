@@ -11,6 +11,7 @@ import {
 import { getSettings, setPreferences } from "../api/settings";
 import {
   applyPreferences,
+  detectSystemLocale,
   hasChosenLocale,
   isLocale,
   isTheme,
@@ -21,6 +22,7 @@ import {
 import type { Locale, Preferences, ThemeId } from "./types";
 
 type PreferencesContextValue = Preferences & {
+  ready: boolean;
   setLocale: (locale: Locale) => void;
   setTheme: (theme: ThemeId) => void;
 };
@@ -40,12 +42,12 @@ async function persistPreferences(prefs: Preferences, localeChosen = hasChosenLo
       localeChosen,
     });
   } catch {
-    // Local cache still keeps the last choice if the database write fails.
   }
 }
 
 export function PreferencesProvider({ children }: { children: ReactNode }) {
   const [prefs, setPrefs] = useState<Preferences>(initial);
+  const [ready, setReady] = useState(false);
   const prefsRef = useRef(prefs);
   const dirtyRef = useRef(false);
   prefsRef.current = prefs;
@@ -62,14 +64,17 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
         const storedTheme = isTheme(settings.theme) ? settings.theme : null;
 
         const next = parsePreferences({
-          locale: storedLocale ?? prefsRef.current.locale,
+          locale: storedLocale ?? (localeChosen ? prefsRef.current.locale : detectSystemLocale()),
           theme: storedTheme ?? prefsRef.current.theme,
-          localeChosen,
+          localeChosen: true,
         });
         setPrefs(next);
-        void persistPreferences(next, localeChosen);
+        void persistPreferences(next, true);
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setReady(true);
+      });
 
     return () => {
       cancelled = true;
@@ -89,7 +94,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     dirtyRef.current = true;
     setPrefs((prev) => {
       const next = { ...prev, theme };
-      void persistPreferences(next);
+      void persistPreferences(next, true);
       return next;
     });
   }, []);
@@ -97,10 +102,11 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   const value = useMemo(
     () => ({
       ...prefs,
+      ready,
       setLocale,
       setTheme,
     }),
-    [prefs, setLocale, setTheme],
+    [prefs, ready, setLocale, setTheme],
   );
 
   return <PreferencesContext.Provider value={value}>{children}</PreferencesContext.Provider>;

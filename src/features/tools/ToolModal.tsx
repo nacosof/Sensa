@@ -6,9 +6,10 @@ type Props = {
   title: string;
   onClose: () => void;
   children: ReactNode;
+  className?: string;
 };
 
-export function ToolModal({ title, onClose, children }: Props) {
+export function ToolModal({ title, onClose, children, className }: Props) {
   const t = useT();
 
   useEffect(() => {
@@ -22,7 +23,7 @@ export function ToolModal({ title, onClose, children }: Props) {
   return (
     <div className="capture-overlay" role="presentation" onMouseDown={onClose}>
       <div
-        className="capture-modal tools-modal"
+        className={`capture-modal tools-modal${className ? ` ${className}` : ""}`}
         role="dialog"
         aria-modal="true"
         aria-label={title}
@@ -45,13 +46,6 @@ export function ToolModal({ title, onClose, children }: Props) {
 
 export async function copyText(value: string) {
   await navigator.clipboard.writeText(value);
-}
-
-export function downloadUrl(url: string, name: string) {
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  link.click();
 }
 
 export function randomInt(max: number) {

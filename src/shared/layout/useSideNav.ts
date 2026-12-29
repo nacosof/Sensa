@@ -34,6 +34,8 @@ export function useSideNav() {
       setResizing(true);
       event.currentTarget.classList.add("is-dragging");
       const handle = event.currentTarget;
+      handle.setPointerCapture(event.pointerId);
+      document.body.classList.add("is-side-nav-resizing");
       const startX = event.clientX;
       const startWidth = width;
 
@@ -47,12 +49,18 @@ export function useSideNav() {
         dragging.current = false;
         setResizing(false);
         handle.classList.remove("is-dragging");
+        document.body.classList.remove("is-side-nav-resizing");
+        if (handle.hasPointerCapture(event.pointerId)) {
+          handle.releasePointerCapture(event.pointerId);
+        }
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
       };
 
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
     },
     [collapsed, width],
   );

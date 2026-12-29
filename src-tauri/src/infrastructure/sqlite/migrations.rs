@@ -1,6 +1,6 @@
 use rusqlite::{params, Connection, OptionalExtension};
 
-const LATEST: u32 = 4;
+const LATEST: u32 = 5;
 
 pub fn run(conn: &Connection) -> Result<(), rusqlite::Error> {
     conn.execute_batch(
@@ -20,6 +20,7 @@ pub fn run(conn: &Connection) -> Result<(), rusqlite::Error> {
             2 => migrate_v2(conn)?,
             3 => migrate_v3(conn)?,
             4 => migrate_v4(conn)?,
+            5 => migrate_v5(conn)?,
             _ => {}
         }
         set_version(conn, version)?;
@@ -134,5 +135,13 @@ fn migrate_v4(conn: &Connection) -> Result<(), rusqlite::Error> {
         );
         ",
     )?;
+    Ok(())
+}
+
+fn migrate_v5(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let _ = conn.execute(
+        "ALTER TABLE memory_items ADD COLUMN deleted_at TEXT NOT NULL DEFAULT ''",
+        [],
+    );
     Ok(())
 }

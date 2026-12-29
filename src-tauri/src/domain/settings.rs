@@ -7,4 +7,5 @@ pub struct AppSettings {
     pub locale: Option<String>,
     pub theme: Option<String>,
     pub locale_chosen: bool,
+    pub setup_done: bool,
 }

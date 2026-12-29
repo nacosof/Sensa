@@ -6,6 +6,7 @@ export type MemoryItem = {
   createdAt: string;
   related: string;
   tags: string;
+  deletedAt?: string;
 };
 
 export type AskResult = {
@@ -52,4 +53,5 @@ export type AppSettings = {
   locale: string | null;
   theme: string | null;
   localeChosen: boolean;
+  setupDone: boolean;
 };
