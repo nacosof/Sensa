@@ -13,6 +13,10 @@ pub struct MemoryItem {
     pub tags: String,
     #[serde(default)]
     pub deleted_at: String,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub sort_order: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -79,6 +83,53 @@ pub fn primary_tag(item: &MemoryItem) -> String {
         .into_iter()
         .next()
         .unwrap_or_else(|| "vault".into())
+}
+
+pub fn plain_body_text(body: &str) -> String {
+    let trimmed = body.trim();
+    if !trimmed.starts_with('{') {
+        return body.to_string();
+    }
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+        return body.to_string();
+    };
+    let Some(nodes) = value.get("nodes").and_then(|nodes| nodes.as_array()) else {
+        return body.to_string();
+    };
+    nodes
+        .iter()
+        .filter_map(|node| {
+            if node.get("type").and_then(|kind| kind.as_str()) != Some("text") {
+                return None;
+            }
+            node.get("value")
+                .and_then(|value| value.as_str())
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn folder_link_titles(body: &str) -> Vec<String> {
+    let text = plain_body_text(body);
+    let mut titles = Vec::new();
+    let mut rest = text.as_str();
+    while let Some(start) = rest.find("[[") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("]]") else {
+            break;
+        };
+        let inner = &after[..end];
+        if !inner.contains('[') && !inner.contains(']') && !inner.contains('\n') {
+            let title = inner.trim();
+            if !title.is_empty() {
+                titles.push(title.to_string());
+            }
+        }
+        rest = &after[end + 2..];
+    }
+    titles
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

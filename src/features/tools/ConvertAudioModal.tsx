@@ -7,6 +7,7 @@ import {
   saveConvertedAudio,
   type PickedAudio,
 } from "../../shared/api/tools";
+import { useModalPresence } from "../../shared/exclusiveModal";
 import { useT } from "../../shared/i18n/useT";
 import { IconDelete } from "../../shared/ui/IconDelete";
 import type { MessageKey } from "../../shared/i18n/messages";
@@ -36,6 +37,7 @@ export function ConvertAudioModal({ onClose }: Props) {
   const [dragOver, setDragOver] = useState(false);
   const busyRef = useRef(false);
   busyRef.current = busy;
+  useModalPresence("tool", true, onClose, busy);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {

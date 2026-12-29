@@ -1,4 +1,5 @@
-import { DragEvent, MouseEvent as ReactMouseEvent, useEffect, useMemo, useRef, useState } from "react";
+import { DragEvent, MouseEvent as ReactMouseEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useSearchParams } from "react-router-dom";
 import {
@@ -6,19 +7,26 @@ import {
   deleteMemory,
   deleteMemoryFile,
   listMemory,
+  listMemoryFileIndex,
   listMemoryFiles,
+  readStoredFile,
   syncMemory,
   moveMemoryFile,
   prepareChatAttachments,
   renameMemory,
+  reorderMemory,
+  setMemoryPinned,
   updateMemoryBody,
   updateMemoryTags,
+  type MemoryFileIndexItem,
   type StoredFileDto,
 } from "../../shared/api/memory";
 import { notifyMemoryChanged } from "../../shared/api/memoryEvents";
+import { takeModal, useModalPresence } from "../../shared/exclusiveModal";
+import { matchesAction, matchesSaveShortcut } from "../../shared/shortcuts";
 import type { ChatAttachment, MemoryItem } from "../../shared/api/types";
 import { useT } from "../../shared/i18n/useT";
-import { formatTagsInput, itemTags, tagLabel, tagsText } from "../../shared/memoryTags";
+import { formatTagsInput, tagsText } from "../../shared/memoryTags";
 import { ConfirmDialog } from "../../shared/ui/ConfirmDialog";
 import { TagInput } from "../../shared/ui/TagInput";
 import { IconFolder } from "../../shared/ui/icons";
@@ -31,16 +39,32 @@ import {
 } from "../ask/attachments";
 import { useCaptureModal } from "../capture/CaptureModalContext";
 import { prefetchMedia } from "./mediaCache";
+import { searchMemory, type SearchHit, type SearchHitKind } from "./searchHits";
+import { FolderFind } from "./FolderFind";
+import { textLinksToTitle } from "./folderLinks";
 import { NoteCanvas, type DropPoint } from "./NoteCanvas";
 import {
   canvasPlainText,
+  createTextNodeId,
   insertFilesIntoBody,
+  loadCanvas,
   normalizeNoteBody,
+  readCanvasClipboard,
   removeFileFromBody,
   removeNodesFromBody,
   sanitizeNoteBody,
+  updateCanvasNodes,
+  type CanvasClipboard,
+  type CanvasNode,
 } from "./noteBlocks";
 import { PhotoLightbox } from "./PhotoLightbox";
+
+const KIND_LABEL: Record<SearchHitKind, "globalSearch.folder" | "globalSearch.tag" | "globalSearch.text" | "globalSearch.file"> = {
+  folder: "globalSearch.folder",
+  tag: "globalSearch.tag",
+  text: "globalSearch.text",
+  file: "globalSearch.file",
+};
 
 function fileKind(file: StoredFileDto) {
   if (file.kind === "image" || file.mime.startsWith("image/")) return "image";
@@ -55,7 +79,9 @@ export function MemoryPage() {
   const [params, setParams] = useSearchParams();
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<MemoryItem[]>([]);
+  const [fileIndex, setFileIndex] = useState<MemoryFileIndexItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(params.get("id"));
+  const [findNodeId, setFindNodeId] = useState<string | null>(null);
   const [files, setFiles] = useState<StoredFileDto[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -75,9 +101,23 @@ export function MemoryPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const addFilesRef = useRef<(list: FileList | File[] | null) => Promise<void>>(async () => {});
   const attachDroppedRef = useRef<(attachments: ChatAttachment[]) => Promise<void>>(async () => {});
+  const pasteCanvasRef = useRef<(clip: CanvasClipboard) => Promise<void>>(async () => {});
+  const undoRef = useRef<
+    {
+      memoryId: string;
+      body: string;
+      files: { file: StoredFileDto; data: string }[];
+    }[]
+  >([]);
+  const undoBusyRef = useRef(false);
+  const undoCanvasRef = useRef<() => Promise<void>>(async () => {});
+  const pushBodyUndoRef = useRef<() => void>(() => {});
   const selectedIdRef = useRef(selectedId);
   const filesReadyRef = useRef(false);
   const captureOpenRef = useRef(captureOpen);
+  const paramsIdRef = useRef(params.get("id"));
+  const seenEpochRef = useRef(memoryEpoch);
+  paramsIdRef.current = params.get("id");
   const dragDepth = useRef(0);
   const pendingDropRef = useRef<ChatAttachment[] | null>(null);
   const dropPointRef = useRef<DropPoint | null>(null);
@@ -88,17 +128,55 @@ export function MemoryPage() {
   const selectedReady = Boolean(selectedId && items.some((item) => item.id === selectedId));
   captureOpenRef.current = captureOpen;
   const quietSaveTimerRef = useRef<number | null>(null);
-  const quietSavingRef = useRef(false);
   const quietDirtyRef = useRef(false);
+  const folderSnapRef = useRef<{ id: string; body: string; fileIds: string[] } | null>(null);
+  const busyRef = useRef<string | null>(null);
+  const mutatingRef = useRef(false);
+  const writeChainRef = useRef(Promise.resolve());
+  const lastSavedBodyRef = useRef("");
+
+  function markBusy(id: string | null) {
+    busyRef.current = id;
+    setBusyId(id);
+  }
+
+  function rememberFolderSnap() {
+    const snap = folderSnapRef.current;
+    const memoryId = selectedIdRef.current;
+    if (!snap || !memoryId || snap.id !== memoryId || !filesReadyRef.current) return;
+    folderSnapRef.current = {
+      id: memoryId,
+      body: bodyDraftRef.current,
+      fileIds: filesRef.current.map((file) => file.id),
+    };
+  }
 
   function writeBodyDraft(value: string) {
     bodyDraftRef.current = value;
     setBodyDraft(value);
+    rememberFolderSnap();
   }
 
   function writeFiles(next: StoredFileDto[]) {
     filesRef.current = next;
     setFiles(next);
+    rememberFolderSnap();
+  }
+
+  function enqueueBodyWrite<T>(task: () => Promise<T>) {
+    const run = writeChainRef.current.then(task, task);
+    writeChainRef.current = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  function cancelQuietCommit() {
+    if (quietSaveTimerRef.current != null) {
+      window.clearTimeout(quietSaveTimerRef.current);
+      quietSaveTimerRef.current = null;
+    }
   }
   const [confirm, setConfirm] = useState<
     | { kind: "folder"; id: string }
@@ -113,16 +191,50 @@ export function MemoryPage() {
     value: string;
   } | null>(null);
   const folderMenuRef = useRef<HTMLDivElement>(null);
+  const folderNavRef = useRef<HTMLElement>(null);
+  const folderDragRef = useRef<{
+    id: string;
+    x: number;
+    y: number;
+    moved: boolean;
+    dropping: boolean;
+    pinned: boolean;
+    grabOffsetY: number;
+    height: number;
+    left: number;
+    width: number;
+  } | null>(null);
+  const folderDragOrderRef = useRef<string[] | null>(null);
+  const folderDragFxTopRef = useRef(0);
+  const folderFlipTopsRef = useRef<Map<string, number> | null>(null);
+  const folderReorderLockRef = useRef(false);
+  const folderDropTimerRef = useRef<number | null>(null);
+  const suppressFolderClickRef = useRef(false);
+  const [folderDragId, setFolderDragId] = useState<string | null>(null);
+  const [folderDragOrder, setFolderDragOrder] = useState<string[] | null>(null);
+  const [folderDragFx, setFolderDragFx] = useState<{
+    id: string;
+    title: string;
+    active: boolean;
+    top: number;
+    left: number;
+    width: number;
+    height: number;
+    scale: number;
+    dropping: boolean;
+  } | null>(null);
 
   async function reload(preferId?: string | null) {
     try {
       await syncMemory().catch(() => undefined);
       const list = await listMemory();
+      const index = await listMemoryFileIndex().catch(() => [] as MemoryFileIndexItem[]);
       setItems(list);
+      setFileIndex(index);
       setError(null);
       setSelectedId((cur) => {
         if (preferId && list.some((item) => item.id === preferId)) return preferId;
-        const fromUrl = params.get("id");
+        const fromUrl = paramsIdRef.current;
         if (fromUrl && list.some((item) => item.id === fromUrl)) return fromUrl;
         if (cur && list.some((item) => item.id === cur)) return cur;
         return list[0]?.id ?? null;
@@ -137,14 +249,29 @@ export function MemoryPage() {
   }, []);
 
   useEffect(() => {
-    if (memoryEpoch === 0) return;
+    if (seenEpochRef.current === memoryEpoch) return;
+    seenEpochRef.current = memoryEpoch;
     void reload(lastCapturedId);
-  }, [memoryEpoch]);
+  }, [memoryEpoch, lastCapturedId]);
 
   useEffect(() => {
     const id = params.get("id");
     if (id) setSelectedId(id);
   }, [params]);
+
+  useEffect(() => {
+    setFindNodeId(null);
+  }, [selectedId]);
+
+  const openFolderRef = useRef(selectedId);
+  useEffect(() => {
+    const previous = openFolderRef.current;
+    const snap = folderSnapRef.current;
+    openFolderRef.current = selectedId;
+    if (previous && previous !== selectedId && snap?.id === previous) {
+      flushQuietCommit(previous, snap.body, snap.fileIds);
+    }
+  }, [selectedId]);
 
   useEffect(() => {
     if (!selectedId) {
@@ -172,12 +299,12 @@ export function MemoryPage() {
         prefetchMedia(list.map((file) => file.id));
         const item = itemsRef.current.find((entry) => entry.id === selectedId);
         const source = item ? item.body : bodyDraftRef.current;
-        writeBodyDraft(
-          normalizeNoteBody(
-            sanitizeNoteBody(source),
-            list.map((file) => file.id),
-          ),
+        const loadedBody = normalizeNoteBody(
+          sanitizeNoteBody(source),
+          list.map((file) => file.id),
         );
+        lastSavedBodyRef.current = loadedBody;
+        writeBodyDraft(loadedBody);
       })
       .catch(() => {
         if (cancelled) return;
@@ -189,32 +316,39 @@ export function MemoryPage() {
     };
   }, [selectedId, selectedReady]);
 
-  const visible = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return items;
-    if (q.startsWith("#")) {
-      const tagQueries = q
-        .replace(/^#+/, "")
-        .split(/[,;#\s]+/)
-        .map((part) => part.trim())
-        .filter(Boolean);
-      if (tagQueries.length === 0) return items;
-      return items.filter((item) =>
-        tagQueries.every((tagQuery) =>
-          itemTags(item).some(
-            (tag) => tag.includes(tagQuery) || tagLabel(tag, t).toLowerCase().includes(tagQuery),
-          ),
-        ),
-      );
-    }
-    return items.filter(
-      (item) =>
-        item.title.toLowerCase().includes(q) ||
-        canvasPlainText(item.body).toLowerCase().includes(q),
+  const hits = useMemo(() => searchMemory(items, fileIndex, query, t), [items, fileIndex, query, t]);
+  const searching = Boolean(query.trim());
+  const folderView = folderDragOrder
+    ? folderDragOrder.flatMap((id) => {
+        const item = items.find((entry) => entry.id === id);
+        return item ? [item] : [];
+      })
+    : items;
+  const pinnedVisible = folderView.filter((item) => item.pinned);
+  const restVisible = folderView.filter((item) => !item.pinned);
+  const canReorderFolders = !searching;
+
+  function openSearchHit(hit: SearchHit) {
+    setSelectedId(hit.memoryId);
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.set("id", hit.memoryId);
+        if (hit.nodeId) next.set("node", hit.nodeId);
+        else next.delete("node");
+        return next;
+      },
+      { replace: true },
     );
-  }, [items, query, t]);
+  }
 
   const selected = items.find((item) => item.id === selectedId) ?? null;
+  const backlinks = selected
+    ? items.filter(
+        (item) =>
+          item.id !== selected.id && textLinksToTitle(canvasPlainText(item.body), selected.title),
+      )
+    : [];
   const selectedBodyId = selected?.id ?? null;
 
   if (selectedBodyId !== bodySourceId) {
@@ -231,6 +365,7 @@ export function MemoryPage() {
     }
     const nextBody = selected ? sanitizeNoteBody(selected.body) : "";
     bodyDraftRef.current = nextBody;
+    lastSavedBodyRef.current = nextBody;
     setBodyDraft(nextBody);
   }
 
@@ -249,14 +384,31 @@ export function MemoryPage() {
 
   useEffect(() => {
     if (!selected) return;
-    const next = sanitizeNoteBody(selected.body);
-    if (next === bodyDraftRef.current) return;
-    writeBodyDraft(next);
-  }, [selected?.body]);
+    const fileIds = files.map((file) => file.id);
+    const saved = normalizeNoteBody(sanitizeNoteBody(selected.body), fileIds);
+    const draft = normalizeNoteBody(sanitizeNoteBody(bodyDraftRef.current), fileIds);
+    if (saved === draft) {
+      lastSavedBodyRef.current = saved;
+      return;
+    }
+    const lastSaved = normalizeNoteBody(sanitizeNoteBody(lastSavedBodyRef.current), fileIds);
+    if (draft !== lastSaved) return;
+    writeBodyDraft(sanitizeNoteBody(selected.body));
+    lastSavedBodyRef.current = saved;
+  }, [selected?.body, files]);
+
+  useEffect(() => {
+    if (!selectedId || !filesReady) return;
+    folderSnapRef.current = {
+      id: selectedId,
+      body: bodyDraftRef.current,
+      fileIds: files.map((file) => file.id),
+    };
+  }, [selectedId, filesReady, bodyDraft, files]);
 
   async function onDelete(id: string) {
-    if (busyId) return;
-    setBusyId(id);
+    if (busyRef.current) return;
+    markBusy(id);
     setError(null);
     try {
       await deleteMemory(id);
@@ -267,12 +419,12 @@ export function MemoryPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusyId(null);
+      markBusy(null);
     }
   }
 
   async function saveFolderEdit() {
-    if (!folderEdit || busyId) return;
+    if (!folderEdit || busyRef.current) return;
     const item = items.find((entry) => entry.id === folderEdit.id);
     if (!item) {
       setFolderEdit(null);
@@ -288,7 +440,7 @@ export function MemoryPage() {
         setFolderEdit(null);
         return;
       }
-      setBusyId(item.id);
+      markBusy(item.id);
       setError(null);
       try {
         const updated = await renameMemory(item.id, next);
@@ -299,7 +451,7 @@ export function MemoryPage() {
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
-        setBusyId(null);
+        markBusy(null);
       }
       return;
     }
@@ -308,7 +460,7 @@ export function MemoryPage() {
       setFolderEdit(null);
       return;
     }
-    setBusyId(item.id);
+    markBusy(item.id);
     setError(null);
     try {
       const updated = await updateMemoryTags(item.id, next);
@@ -319,66 +471,134 @@ export function MemoryPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusyId(null);
+      markBusy(null);
     }
   }
 
-  async function commitBody(options?: { quiet?: boolean }) {
-    if (!selected) return;
+  async function commitBody(options?: {
+    quiet?: boolean;
+    memoryId?: string;
+    body?: string;
+    fileIds?: string[];
+  }) {
+    const memoryId = options?.memoryId ?? selectedIdRef.current;
+    if (!memoryId) return;
     const quiet = Boolean(options?.quiet);
-    if (!quiet && busyId) return;
-    if (quiet && quietSavingRef.current) {
-      quietDirtyRef.current = true;
-      return;
-    }
-    const fileIds = filesRef.current.map((file) => file.id);
-    const next = normalizeNoteBody(sanitizeNoteBody(bodyDraftRef.current), fileIds);
-    const current = normalizeNoteBody(sanitizeNoteBody(selected.body), fileIds);
-    if (next === current) {
-      quietDirtyRef.current = false;
-      return;
-    }
-    if (quiet) quietSavingRef.current = true;
-    else {
-      setBusyId(selected.id);
-      setError(null);
-    }
-    try {
-      const updated = await updateMemoryBody(selected.id, next);
-      setItems((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
-      writeBodyDraft(normalizeNoteBody(sanitizeNoteBody(updated.body), fileIds));
-      if (!quiet) {
-        bumpMemory(updated.id);
-        notifyMemoryChanged();
+    await enqueueBodyWrite(async () => {
+      const item = itemsRef.current.find((entry) => entry.id === memoryId);
+      if (!item) return;
+      if (
+        memoryId === selectedIdRef.current &&
+        !filesReadyRef.current &&
+        options?.fileIds == null
+      ) {
+        return;
       }
-    } catch (err) {
-      if (!quiet) {
-        writeBodyDraft(current);
-        setError(err instanceof Error ? err.message : String(err));
+      const fileIds =
+        options?.fileIds ??
+        (memoryId === selectedIdRef.current ? filesRef.current.map((file) => file.id) : null);
+      if (fileIds == null) return;
+      const sourceBody =
+        options?.body ??
+        (memoryId === selectedIdRef.current ? bodyDraftRef.current : item.body);
+      const next = normalizeNoteBody(sanitizeNoteBody(sourceBody), fileIds);
+      const current = normalizeNoteBody(sanitizeNoteBody(item.body), fileIds);
+      if (next === current) {
+        quietDirtyRef.current = false;
+        lastSavedBodyRef.current = next;
+        return;
       }
-    } finally {
-      if (quiet) {
-        quietSavingRef.current = false;
+      if (!quiet) {
+        markBusy(memoryId);
+        setError(null);
+      }
+      try {
+        const updated = await updateMemoryBody(memoryId, next);
+        if (memoryId === selectedIdRef.current) {
+          const latest = normalizeNoteBody(
+            sanitizeNoteBody(bodyDraftRef.current),
+            filesRef.current.map((file) => file.id),
+          );
+          if (latest !== next) {
+            quietDirtyRef.current = true;
+            scheduleQuietCommit();
+            return;
+          }
+          lastSavedBodyRef.current = next;
+        }
+        setItems((prev) => prev.map((entry) => (entry.id === updated.id ? updated : entry)));
+        if (!quiet && selectedIdRef.current === memoryId) {
+          writeBodyDraft(normalizeNoteBody(sanitizeNoteBody(updated.body), fileIds));
+        }
+        if (!quiet) {
+          bumpMemory(updated.id);
+          notifyMemoryChanged();
+        }
+      } catch (err) {
+        if (!quiet && selectedIdRef.current === memoryId) {
+          writeBodyDraft(current);
+          setError(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        if (!quiet && !mutatingRef.current) markBusy(null);
         if (quietDirtyRef.current) {
           quietDirtyRef.current = false;
           scheduleQuietCommit();
         }
-      } else setBusyId(null);
-    }
+      }
+    });
   }
 
   function scheduleQuietCommit() {
-    if (quietSaveTimerRef.current != null) window.clearTimeout(quietSaveTimerRef.current);
+    const memoryId = selectedIdRef.current;
+    if (!memoryId || !filesReadyRef.current) return;
+    cancelQuietCommit();
     quietSaveTimerRef.current = window.setTimeout(() => {
       quietSaveTimerRef.current = null;
-      void commitBody({ quiet: true });
+      if (selectedIdRef.current !== memoryId || !filesReadyRef.current) return;
+      void commitBody({
+        quiet: true,
+        memoryId,
+      });
     }, 320);
+  }
+
+  function flushQuietCommit(memoryId?: string, body?: string, fileIds?: string[]) {
+    cancelQuietCommit();
+    void commitBody({ quiet: true, memoryId, body, fileIds });
   }
 
   useEffect(() => {
     return () => {
-      if (quietSaveTimerRef.current != null) window.clearTimeout(quietSaveTimerRef.current);
+      flushQuietCommit(selectedIdRef.current ?? undefined);
     };
+  }, []);
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (!matchesSaveShortcut(event)) return;
+      event.preventDefault();
+    }
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, []);
+
+  useEffect(() => {
+    undoRef.current = [];
+  }, [selectedId]);
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (!matchesAction(event, "undo")) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, [contenteditable='true']")) return;
+      if (undoRef.current.length === 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void undoCanvasRef.current();
+    }
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, []);
 
   useEffect(() => {
@@ -407,12 +627,278 @@ export function MemoryPage() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [folderEdit, busyId]);
 
+  useModalPresence("folderEdit", folderEdit != null, () => setFolderEdit(null), busyId != null);
+
+  async function onToggleFolderPin(id: string) {
+    const item = items.find((entry) => entry.id === id);
+    if (!item || busyRef.current) return;
+    setFolderMenu(null);
+    markBusy(id);
+    setError(null);
+    try {
+      await setMemoryPinned(id, !item.pinned);
+      const list = await listMemory();
+      setItems(list);
+      bumpMemory(id);
+      notifyMemoryChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      markBusy(null);
+    }
+  }
+
+  function writeFolderDragOrder(next: string[] | null) {
+    folderDragOrderRef.current = next;
+    setFolderDragOrder(next);
+  }
+
+  function clampFolderDragTop(top: number, height: number) {
+    const nav = folderNavRef.current;
+    if (!nav) return top;
+    const rect = nav.getBoundingClientRect();
+    const pad = 4;
+    const minTop = rect.top + pad;
+    const maxTop = rect.bottom - height - pad;
+    if (maxTop < minTop) return minTop;
+    return Math.min(Math.max(top, minTop), maxTop);
+  }
+
+  function currentFolderIds() {
+    const current = itemsRef.current;
+    return [
+      ...current.filter((item) => item.pinned).map((item) => item.id),
+      ...current.filter((item) => !item.pinned).map((item) => item.id),
+    ];
+  }
+
+  async function persistFolderOrder(order: string[], dragId: string) {
+    const current = itemsRef.current;
+    const pinnedSet = new Set(current.filter((item) => item.pinned).map((item) => item.id));
+    const pinned = order.filter((id) => pinnedSet.has(id));
+    const rest = order.filter((id) => !pinnedSet.has(id));
+    const currentPinned = current.filter((item) => item.pinned).map((item) => item.id);
+    const currentRest = current.filter((item) => !item.pinned).map((item) => item.id);
+    if (pinned.join("\0") === currentPinned.join("\0") && rest.join("\0") === currentRest.join("\0")) {
+      return;
+    }
+    const nextItems = order.flatMap((id) => {
+      const item = current.find((entry) => entry.id === id);
+      return item ? [item] : [];
+    });
+    setItems(nextItems);
+    markBusy(dragId);
+    setError(null);
+    try {
+      const list = await reorderMemory(pinned, rest);
+      setItems(list);
+      bumpMemory(dragId);
+      notifyMemoryChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      await reload(selectedIdRef.current);
+    } finally {
+      markBusy(null);
+    }
+  }
+
+  function readFolderSlotLayout(slot: HTMLElement) {
+    const rect = slot.getBoundingClientRect();
+    const transform = getComputedStyle(slot).transform;
+    const shiftY = transform && transform !== "none" ? new DOMMatrixReadOnly(transform).m42 : 0;
+    const top = rect.top - shiftY;
+    return { top, height: rect.height, bottom: top + rect.height };
+  }
+
+  function applyFolderDragY(clientY: number) {
+    const drag = folderDragRef.current;
+    if (!drag?.moved || drag.dropping) return;
+    const top = clampFolderDragTop(clientY - drag.grabOffsetY, drag.height);
+    folderDragFxTopRef.current = top;
+    setFolderDragFx((prev) => (prev && prev.id === drag.id ? { ...prev, top, scale: 1.04 } : prev));
+    if (folderReorderLockRef.current) return;
+    const nav = folderNavRef.current;
+    const order = folderDragOrderRef.current;
+    if (!nav || !order) return;
+    const slots = [...nav.querySelectorAll<HTMLElement>("[data-folder-slot]")].filter(
+      (slot) => (slot.dataset.pinned === "1") === drag.pinned,
+    );
+    if (slots.length === 0) return;
+    const rendered = slots.flatMap((slot) => (slot.dataset.folderSlot ? [slot.dataset.folderSlot] : []));
+    const from = rendered.indexOf(drag.id);
+    if (from < 0) return;
+    const probeY = top + drag.height / 2;
+    const hold = 8;
+    let to = from;
+    if (from < slots.length - 1) {
+      const next = readFolderSlotLayout(slots[from + 1]!);
+      if (probeY > next.top + next.height / 2 + hold) to = from + 1;
+    }
+    if (to === from && from > 0) {
+      const prev = readFolderSlotLayout(slots[from - 1]!);
+      if (probeY < prev.top + prev.height / 2 - hold) to = from - 1;
+    }
+    if (to === from) return;
+    const nextGroup = rendered.slice();
+    const [moved] = nextGroup.splice(from, 1);
+    if (!moved) return;
+    nextGroup.splice(to, 0, moved);
+    const pinned = drag.pinned
+      ? nextGroup
+      : order.filter((id) => itemsRef.current.find((entry) => entry.id === id)?.pinned);
+    const rest = drag.pinned
+      ? order.filter((id) => !itemsRef.current.find((entry) => entry.id === id)?.pinned)
+      : nextGroup;
+    folderReorderLockRef.current = true;
+    writeFolderDragOrder([...pinned, ...rest]);
+  }
+
+  function startFolderDrag(drag: NonNullable<typeof folderDragRef.current>) {
+    const item = itemsRef.current.find((entry) => entry.id === drag.id);
+    const slot = folderNavRef.current?.querySelector<HTMLElement>(
+      `[data-folder-slot="${CSS.escape(drag.id)}"]`,
+    );
+    const button = slot?.querySelector<HTMLElement>("[data-folder-id]");
+    const rect = (button ?? slot)?.getBoundingClientRect();
+    if (!item || !rect) return false;
+    drag.moved = true;
+    drag.pinned = Boolean(item.pinned);
+    drag.grabOffsetY = Math.min(Math.max(0, drag.y - rect.top), Math.max(1, rect.height - 1));
+    drag.height = rect.height;
+    drag.left = rect.left;
+    drag.width = rect.width;
+    const top = clampFolderDragTop(drag.y - drag.grabOffsetY, rect.height);
+    folderDragFxTopRef.current = top;
+    setFolderDragId(drag.id);
+    writeFolderDragOrder(currentFolderIds());
+    setFolderDragFx({
+      id: drag.id,
+      title: item.title,
+      active: drag.id === selectedIdRef.current,
+      top,
+      left: rect.left,
+      width: rect.width,
+      height: rect.height,
+      scale: 1.06,
+      dropping: false,
+    });
+    window.requestAnimationFrame(() => {
+      setFolderDragFx((prev) =>
+        prev && prev.id === drag.id && !prev.dropping ? { ...prev, scale: 1.04 } : prev,
+      );
+    });
+    return true;
+  }
+
+  function endFolderDrag() {
+    const drag = folderDragRef.current;
+    if (!drag) return;
+    if (!drag.moved) {
+      folderDragRef.current = null;
+      return;
+    }
+    if (drag.dropping) return;
+    drag.dropping = true;
+    suppressFolderClickRef.current = true;
+    const slot = folderNavRef.current?.querySelector<HTMLElement>(
+      `[data-folder-slot="${CSS.escape(drag.id)}"]`,
+    );
+    const targetTop = slot ? readFolderSlotLayout(slot).top : folderDragFxTopRef.current;
+    const order = folderDragOrderRef.current;
+    const dragId = drag.id;
+    setFolderDragFx((prev) =>
+      prev && prev.id === dragId ? { ...prev, top: targetTop, scale: 1, dropping: true } : prev,
+    );
+    if (folderDropTimerRef.current != null) window.clearTimeout(folderDropTimerRef.current);
+    folderDropTimerRef.current = window.setTimeout(() => {
+      folderDropTimerRef.current = null;
+      folderDragRef.current = null;
+      writeFolderDragOrder(null);
+      setFolderDragId(null);
+      setFolderDragFx(null);
+      folderFlipTopsRef.current = null;
+      suppressFolderClickRef.current = false;
+      if (order) void persistFolderOrder(order, dragId);
+    }, 200);
+  }
+
+  useLayoutEffect(() => {
+    folderReorderLockRef.current = false;
+    const nav = folderNavRef.current;
+    if (!nav || !folderDragId) {
+      folderFlipTopsRef.current = null;
+      return;
+    }
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const slots = [...nav.querySelectorAll<HTMLElement>("[data-folder-slot]")];
+    const nextTops = new Map<string, number>();
+    for (const slot of slots) {
+      const id = slot.dataset.folderSlot;
+      if (!id) continue;
+      slot.style.transition = "none";
+      slot.style.transform = "none";
+      nextTops.set(id, slot.getBoundingClientRect().top);
+    }
+    for (const slot of slots) {
+      const id = slot.dataset.folderSlot;
+      if (!id) continue;
+      const top = nextTops.get(id);
+      const prev = folderFlipTopsRef.current?.get(id);
+      if (top == null || reduce || prev == null || Math.abs(prev - top) < 1) {
+        slot.style.transform = "";
+        continue;
+      }
+      slot.style.transition = "none";
+      slot.style.transform = `translateY(${prev - top}px)`;
+    }
+    folderFlipTopsRef.current = nextTops;
+    if (reduce) return;
+    const frame = window.requestAnimationFrame(() => {
+      for (const slot of slots) {
+        if (!slot.style.transform) continue;
+        slot.style.transition = "transform 0.22s cubic-bezier(0.2, 0.9, 0.2, 1)";
+        slot.style.transform = "";
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [folderDragId, folderDragOrder]);
+
+  useEffect(() => {
+    function onPointerMove(event: PointerEvent) {
+      const drag = folderDragRef.current;
+      if (!drag || drag.dropping) return;
+      if (!drag.moved) {
+        const dx = event.clientX - drag.x;
+        const dy = event.clientY - drag.y;
+        if (dx * dx + dy * dy < 16) return;
+        if (!startFolderDrag(drag)) {
+          folderDragRef.current = null;
+          return;
+        }
+      }
+      event.preventDefault();
+      applyFolderDragY(event.clientY);
+    }
+    function onPointerUp() {
+      endFolderDrag();
+    }
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerUp);
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
+      if (folderDropTimerRef.current != null) window.clearTimeout(folderDropTimerRef.current);
+    };
+  }, []);
+
   function onFolderContextMenu(id: string, event: ReactMouseEvent) {
     event.preventDefault();
     event.stopPropagation();
     const pad = 8;
     const width = 200;
-    const height = 120;
+    const height = 168;
     const x = Math.min(event.clientX, window.innerWidth - width - pad);
     const y = Math.min(event.clientY, window.innerHeight - height - pad);
     setFolderMenu({ id, x: Math.max(pad, x), y: Math.max(pad, y) });
@@ -420,9 +906,11 @@ export function MemoryPage() {
 
   async function attachToSelected(attachments: ChatAttachment[]) {
     const memoryId = selectedIdRef.current;
-    if (!memoryId || attachingRef.current || attachments.length === 0) return;
+    if (!memoryId || attachingRef.current || mutatingRef.current || attachments.length === 0) return;
     attachingRef.current = true;
-    setBusyId(memoryId);
+    mutatingRef.current = true;
+    cancelQuietCommit();
+    markBusy(memoryId);
     setError(null);
     try {
       const currentFiles = filesRef.current;
@@ -450,7 +938,8 @@ export function MemoryPage() {
       writeFiles(nextFiles);
       setFilesReady(true);
       writeBodyDraft(nextBody);
-      await updateMemoryBody(memoryId, nextBody);
+      await enqueueBodyWrite(() => updateMemoryBody(memoryId, nextBody));
+      lastSavedBodyRef.current = nextBody;
       setItems((prev) =>
         prev.map((item) => (item.id === memoryId ? { ...item, body: nextBody } : item)),
       );
@@ -464,7 +953,8 @@ export function MemoryPage() {
       else setError(raw);
     } finally {
       attachingRef.current = false;
-      setBusyId(null);
+      mutatingRef.current = false;
+      markBusy(null);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
   }
@@ -502,6 +992,100 @@ export function MemoryPage() {
 
   addFilesRef.current = onAddFiles;
   attachDroppedRef.current = receiveDropped;
+
+  async function pasteCanvasClip(clip: CanvasClipboard) {
+    const memoryId = selectedIdRef.current;
+    if (!memoryId || attachingRef.current || mutatingRef.current || clip.nodes.length === 0) return;
+    attachingRef.current = true;
+    mutatingRef.current = true;
+    cancelQuietCommit();
+    markBusy(memoryId);
+    setError(null);
+    try {
+      const fileNodes = clip.nodes.filter(
+        (node): node is Extract<CanvasClipboard["nodes"][number], { type: "file" }> =>
+          node.type === "file",
+      );
+      if (filesRef.current.length + fileNodes.length > 40) {
+        setError(t("ask.attachTooMany"));
+        return;
+      }
+      const fileMeta = new Map(clip.files.map((file) => [file.id, file]));
+      const attachments: ChatAttachment[] = [];
+      for (const node of fileNodes) {
+        const meta = fileMeta.get(node.id);
+        const stored = await readStoredFile(node.id);
+        const mime = stored.mime || meta?.mime || "application/octet-stream";
+        const kind = fileKind({
+          id: node.id,
+          kind: meta?.kind ?? "",
+          name: meta?.name ?? "file",
+          mime,
+          sizeBytes: 0,
+          sha256: "",
+          relPath: "",
+          createdAt: "",
+        });
+        attachments.push({
+          kind,
+          name: meta?.name ?? "file",
+          mime,
+          data: stored.data,
+          encoding: "base64",
+        });
+      }
+      const saved =
+        attachments.length > 0 ? await attachMemoryFiles(memoryId, attachments) : [];
+      const nextFiles = await listMemoryFiles(memoryId);
+      const idMap = new Map<string, string>();
+      fileNodes.forEach((node, index) => {
+        const nextId = saved[index]?.id;
+        if (nextId) idMap.set(node.id, nextId);
+      });
+      const pasted: CanvasNode[] = [];
+      for (const node of clip.nodes) {
+        if (node.type === "text") {
+          pasted.push({
+            ...node,
+            id: createTextNodeId(),
+            x: node.x + 24,
+            y: node.y + 24,
+          });
+          continue;
+        }
+        const nextId = idMap.get(node.id);
+        if (!nextId) continue;
+        pasted.push({ ...node, id: nextId, x: node.x + 24, y: node.y + 24 });
+      }
+      const current = loadCanvas(sanitizeNoteBody(bodyDraftRef.current)).nodes;
+      const nextBody = normalizeNoteBody(
+        updateCanvasNodes("", [...current, ...pasted]),
+        nextFiles.map((file) => file.id),
+      );
+      writeFiles(nextFiles);
+      setFilesReady(true);
+      writeBodyDraft(nextBody);
+      await enqueueBodyWrite(() => updateMemoryBody(memoryId, nextBody));
+      lastSavedBodyRef.current = nextBody;
+      setItems((prev) =>
+        prev.map((item) => (item.id === memoryId ? { ...item, body: nextBody } : item)),
+      );
+      setCanvasRev((value) => value + 1);
+      bumpMemory(memoryId);
+      notifyMemoryChanged();
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : String(err);
+      if (raw === "TOO_MANY") setError(t("ask.attachTooMany"));
+      else if (raw.startsWith("IMAGE_TOO_LARGE:")) setError(t("ask.attachImageTooLarge"));
+      else if (raw.startsWith("FILE_TOO_LARGE:")) setError(t("ask.attachFileTooLarge"));
+      else setError(raw);
+    } finally {
+      attachingRef.current = false;
+      mutatingRef.current = false;
+      markBusy(null);
+    }
+  }
+  pasteCanvasRef.current = pasteCanvasClip;
 
   useEffect(() => {
     if (!filesReady || !pendingDropRef.current) return;
@@ -606,6 +1190,23 @@ export function MemoryPage() {
   useEffect(() => {
     if (!selectedId) return;
     function onWindowPaste(event: ClipboardEvent) {
+      const target = event.target as HTMLElement | null;
+      const clip = readCanvasClipboard(event.clipboardData);
+      if (clip) {
+        if (target?.closest("input, textarea")) return;
+        if (target?.closest("[contenteditable='true']")) {
+          const plain = clip.nodes
+            .filter((node) => node.type === "text")
+            .map((node) => (node.type === "text" ? node.value : ""))
+            .filter(Boolean)
+            .join("\n\n");
+          if (plain) return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        void pasteCanvasRef.current(clip);
+        return;
+      }
       const fromFiles = Array.from(event.clipboardData?.files ?? []);
       const fromItems: File[] = [];
       for (const item of Array.from(event.clipboardData?.items ?? [])) {
@@ -618,15 +1219,119 @@ export function MemoryPage() {
       event.preventDefault();
       void addFilesRef.current(list);
     }
-    window.addEventListener("paste", onWindowPaste);
-    return () => window.removeEventListener("paste", onWindowPaste);
+    window.addEventListener("paste", onWindowPaste, true);
+    return () => window.removeEventListener("paste", onWindowPaste, true);
   }, [selectedId]);
 
-  async function onRemoveFile(fileId: string) {
-    if (!selected || busyId) return;
-    setBusyId(selected.id);
+  function pushBodyUndo() {
+    const memoryId = selectedIdRef.current;
+    if (!memoryId) return;
+    undoRef.current.push({
+      memoryId,
+      body: sanitizeNoteBody(bodyDraftRef.current),
+      files: [],
+    });
+    if (undoRef.current.length > 40) undoRef.current.shift();
+  }
+  pushBodyUndoRef.current = pushBodyUndo;
+
+  async function captureFileUndo(fileIds: string[]) {
+    const memoryId = selectedIdRef.current;
+    if (!memoryId || fileIds.length === 0) return null;
+    const files: { file: StoredFileDto; data: string }[] = [];
+    for (const fileId of fileIds) {
+      const file = filesRef.current.find((item) => item.id === fileId);
+      if (!file) continue;
+      const stored = await readStoredFile(fileId);
+      files.push({ file, data: stored.data });
+    }
+    return {
+      memoryId,
+      body: sanitizeNoteBody(bodyDraftRef.current),
+      files,
+    };
+  }
+
+  function rememberUndo(entry: {
+    memoryId: string;
+    body: string;
+    files: { file: StoredFileDto; data: string }[];
+  } | null) {
+    if (!entry) return;
+    undoRef.current.push(entry);
+    if (undoRef.current.length > 40) undoRef.current.shift();
+  }
+
+  async function undoCanvas() {
+    if (undoBusyRef.current || attachingRef.current || mutatingRef.current) return;
+    const entry = undoRef.current.pop();
+    if (!entry) return;
+    if (entry.memoryId !== selectedIdRef.current) {
+      undoRef.current.push(entry);
+      return;
+    }
+    undoBusyRef.current = true;
+    attachingRef.current = true;
+    mutatingRef.current = true;
+    cancelQuietCommit();
+    markBusy(entry.memoryId);
     setError(null);
     try {
+      const attachments: ChatAttachment[] = entry.files.map(({ file, data }) => ({
+        kind: fileKind(file),
+        name: file.name,
+        mime: file.mime,
+        data,
+        encoding: "base64" as const,
+      }));
+      const saved =
+        attachments.length > 0 ? await attachMemoryFiles(entry.memoryId, attachments) : [];
+      const nextFiles = await listMemoryFiles(entry.memoryId);
+      const idMap = new Map<string, string>();
+      entry.files.forEach((item, index) => {
+        const nextId = saved[index]?.id;
+        if (nextId) idMap.set(item.file.id, nextId);
+      });
+      const restored = loadCanvas(entry.body).nodes.map((node) => {
+        if (node.type !== "file") return node;
+        const nextId = idMap.get(node.id);
+        return nextId ? { ...node, id: nextId } : node;
+      });
+      const nextBody = normalizeNoteBody(
+        updateCanvasNodes("", restored),
+        nextFiles.map((file) => file.id),
+      );
+      writeFiles(nextFiles);
+      setFilesReady(true);
+      writeBodyDraft(nextBody);
+      await enqueueBodyWrite(() => updateMemoryBody(entry.memoryId, nextBody));
+      lastSavedBodyRef.current = nextBody;
+      setItems((prev) =>
+        prev.map((item) => (item.id === entry.memoryId ? { ...item, body: nextBody } : item)),
+      );
+      setCanvasRev((value) => value + 1);
+      bumpMemory(entry.memoryId);
+      notifyMemoryChanged();
+    } catch (err) {
+      undoRef.current.push(entry);
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      undoBusyRef.current = false;
+      attachingRef.current = false;
+      mutatingRef.current = false;
+      markBusy(null);
+    }
+  }
+  undoCanvasRef.current = undoCanvas;
+
+  async function onRemoveFile(fileId: string) {
+    if (!selected || mutatingRef.current) return;
+    mutatingRef.current = true;
+    cancelQuietCommit();
+    markBusy(selected.id);
+    setError(null);
+    try {
+      const undoEntry = await captureFileUndo([fileId]);
       await deleteMemoryFile(fileId);
       const nextFiles = await listMemoryFiles(selected.id);
       const nextBody = normalizeNoteBody(
@@ -636,29 +1341,43 @@ export function MemoryPage() {
       writeFiles(nextFiles);
       setFilesReady(true);
       writeBodyDraft(nextBody);
-      await updateMemoryBody(selected.id, nextBody);
+      await enqueueBodyWrite(() => updateMemoryBody(selected.id, nextBody));
+      lastSavedBodyRef.current = nextBody;
       setItems((prev) =>
         prev.map((item) => (item.id === selected.id ? { ...item, body: nextBody } : item)),
       );
       setLightboxIndex(null);
       setConfirm(null);
+      rememberUndo(undoEntry);
+      setCanvasRev((value) => value + 1);
       bumpMemory(selected.id);
       notifyMemoryChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusyId(null);
+      mutatingRef.current = false;
+      markBusy(null);
     }
   }
 
   async function onRemoveFiles(nodeIds: string[]) {
-    if (!selected || busyId || nodeIds.length === 0) return;
-    setBusyId(selected.id);
+    if (!selected || mutatingRef.current || nodeIds.length === 0) return;
+    mutatingRef.current = true;
+    cancelQuietCommit();
+    markBusy(selected.id);
     setError(null);
     try {
       const fileIds = nodeIds.filter((id) =>
         filesRef.current.some((file) => file.id === id),
       );
+      const undoEntry =
+        fileIds.length > 0
+          ? await captureFileUndo(fileIds)
+          : {
+              memoryId: selected.id,
+              body: sanitizeNoteBody(bodyDraftRef.current),
+              files: [],
+            };
       for (const fileId of fileIds) {
         await deleteMemoryFile(fileId);
       }
@@ -670,25 +1389,30 @@ export function MemoryPage() {
       writeFiles(nextFiles);
       setFilesReady(true);
       writeBodyDraft(nextBody);
-      await updateMemoryBody(selected.id, nextBody);
+      await enqueueBodyWrite(() => updateMemoryBody(selected.id, nextBody));
+      lastSavedBodyRef.current = nextBody;
       setItems((prev) =>
         prev.map((item) => (item.id === selected.id ? { ...item, body: nextBody } : item)),
       );
       setLightboxIndex(null);
       setConfirm(null);
+      rememberUndo(undoEntry);
       setCanvasRev((value) => value + 1);
       bumpMemory(selected.id);
       notifyMemoryChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusyId(null);
+      mutatingRef.current = false;
+      markBusy(null);
     }
   }
 
   async function onMoveFile(fileId: string, memoryId: string) {
-    if (!selected || busyId || memoryId === selected.id) return;
-    setBusyId(selected.id);
+    if (!selected || mutatingRef.current || memoryId === selected.id) return;
+    mutatingRef.current = true;
+    cancelQuietCommit();
+    markBusy(selected.id);
     setError(null);
     try {
       await moveMemoryFile(fileId, memoryId);
@@ -700,18 +1424,21 @@ export function MemoryPage() {
       writeFiles(nextFiles);
       setFilesReady(true);
       writeBodyDraft(nextBody);
-      await updateMemoryBody(selected.id, nextBody);
+      await enqueueBodyWrite(() => updateMemoryBody(selected.id, nextBody));
+      lastSavedBodyRef.current = nextBody;
       setItems((prev) =>
         prev.map((item) => (item.id === selected.id ? { ...item, body: nextBody } : item)),
       );
       setLightboxIndex(null);
+      setCanvasRev((value) => value + 1);
       bumpMemory(selected.id);
       bumpMemory(memoryId);
       notifyMemoryChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusyId(null);
+      mutatingRef.current = false;
+      markBusy(null);
     }
   }
 
@@ -732,29 +1459,120 @@ export function MemoryPage() {
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder={t("memory.search")}
+            placeholder={t("globalSearch.placeholder")}
           />
 
           {error && <p className="ask-error memory-side-error">{error}</p>}
 
-          <nav className="memory-nav" aria-label={t("memory.title")}>
-            {visible.map((item) => (
-              <button
-                type="button"
-                className={`memory-nav-btn${item.id === selectedId ? " is-active" : ""}`}
-                key={item.id}
-                onClick={() => setSelectedId(item.id)}
-                onContextMenu={(event) => onFolderContextMenu(item.id, event)}
-              >
-                <IconFolder />
-                <span>{item.title}</span>
-              </button>
-            ))}
-            {!error && visible.length === 0 && (
-              <p className="empty">{query.trim() ? t("memory.searchEmpty") : t("memory.empty")}</p>
+          <nav
+            ref={folderNavRef}
+            className={`memory-nav${folderDragFx ? " is-reordering" : ""}`}
+            aria-label={t("memory.title")}
+          >
+            {searching
+              ? hits.map((hit) => (
+                  <button
+                    type="button"
+                    key={hit.key}
+                    className={`memory-nav-btn memory-search-hit${
+                      hit.memoryId === selectedId && (!hit.nodeId || hit.nodeId === params.get("node"))
+                        ? " is-active"
+                        : ""
+                    }`}
+                    onClick={() => openSearchHit(hit)}
+                  >
+                    <IconFolder />
+                    <span className="memory-search-hit-copy">
+                      <span className="memory-search-hit-title">{hit.title}</span>
+                      <span className="memory-search-hit-detail">
+                        {t(KIND_LABEL[hit.kind])} · {hit.detail}
+                      </span>
+                    </span>
+                  </button>
+                ))
+              : [...pinnedVisible, ...restVisible].map((item, index) => {
+                  const showSplit =
+                    pinnedVisible.length > 0 && restVisible.length > 0 && index === pinnedVisible.length;
+                  const dragging = folderDragId === item.id && folderDragFx;
+                  return (
+                    <div
+                      key={item.id}
+                      className="memory-nav-slot"
+                      data-folder-slot={item.id}
+                      data-pinned={item.pinned ? "1" : "0"}
+                    >
+                      {showSplit && <div className="memory-nav-split" data-folder-split="" />}
+                      {dragging ? (
+                        <div
+                          className="memory-nav-ghost"
+                          style={{ height: folderDragFx.height }}
+                          aria-hidden
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          className={`memory-nav-btn${item.id === selectedId ? " is-active" : ""}`}
+                          data-folder-id={item.id}
+                          data-pinned={item.pinned ? "1" : "0"}
+                          onPointerDown={(event) => {
+                            if (!canReorderFolders || event.button !== 0 || folderDragRef.current?.dropping)
+                              return;
+                            folderDragRef.current = {
+                              id: item.id,
+                              x: event.clientX,
+                              y: event.clientY,
+                              moved: false,
+                              dropping: false,
+                              pinned: Boolean(item.pinned),
+                              grabOffsetY: 0,
+                              height: 0,
+                              left: 0,
+                              width: 0,
+                            };
+                          }}
+                          onClick={() => {
+                            if (suppressFolderClickRef.current) {
+                              suppressFolderClickRef.current = false;
+                              return;
+                            }
+                            setSelectedId(item.id);
+                          }}
+                          onContextMenu={(event) => onFolderContextMenu(item.id, event)}
+                        >
+                          <IconFolder />
+                          <span>{item.title}</span>
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+            {!error && (searching ? hits.length === 0 : items.length === 0) && (
+              <p className="empty">{searching ? t("memory.searchEmpty") : t("memory.empty")}</p>
             )}
           </nav>
         </aside>
+        {folderDragFx
+          ? createPortal(
+              <div
+                className={`memory-nav-btn memory-nav-float${folderDragFx.active ? " is-active" : ""}`}
+                style={{
+                  left: folderDragFx.left,
+                  top: folderDragFx.top,
+                  width: folderDragFx.width,
+                  height: folderDragFx.height,
+                  transform: `scale(${folderDragFx.scale})`,
+                  transition: folderDragFx.dropping
+                    ? "top 0.2s cubic-bezier(0.2, 0.9, 0.2, 1), transform 0.2s cubic-bezier(0.2, 0.9, 0.2, 1)"
+                    : "transform 0.18s cubic-bezier(0.2, 0.9, 0.2, 1)",
+                }}
+                aria-hidden
+              >
+                <IconFolder />
+                <span>{folderDragFx.title}</span>
+              </div>,
+              document.body,
+            )
+          : null}
 
         <div
           className={`memory-main${dragOver ? " is-dragover" : ""}`}
@@ -766,6 +1584,18 @@ export function MemoryPage() {
             multiple
             hidden
             onChange={(event) => onAddFiles(event.target.files)}
+          />
+          <FolderFind
+            enabled={Boolean(selected)}
+            body={
+              selected
+                ? selectedBodyId === bodySourceId
+                  ? bodyDraft
+                  : sanitizeNoteBody(selected.body)
+                : ""
+            }
+            files={files}
+            onFocusNode={setFindNodeId}
           />
           {selected ? (
             <>
@@ -782,10 +1612,15 @@ export function MemoryPage() {
                   files={files}
                   filesReady={filesReady}
                   folders={items.map((item) => ({ id: item.id, title: item.title }))}
+                  focusNodeId={findNodeId ?? params.get("node")}
                   disabled={busyId === selected.id || lightboxIndex != null || confirm != null}
-                  onTextChange={writeBodyDraft}
+                  onTextChange={(value) => {
+                    writeBodyDraft(value);
+                    scheduleQuietCommit();
+                  }}
                   onTextCommit={() => {
-                    void commitBody();
+                    if (selectedIdRef.current !== selected.id || !filesReadyRef.current) return;
+                    void commitBody({ memoryId: selected.id });
                   }}
                   onLayoutCommit={scheduleQuietCommit}
                   onAttachAt={(point) => {
@@ -794,7 +1629,7 @@ export function MemoryPage() {
                   }}
                   onOpenFile={(fileId) => {
                     const mediaIndex = mediaFiles.findIndex((item) => item.id === fileId);
-                    if (mediaIndex >= 0) setLightboxIndex(mediaIndex);
+                    if (mediaIndex >= 0 && takeModal("lightbox")) setLightboxIndex(mediaIndex);
                   }}
                   onRemoveFile={(fileId) => {
                     setConfirm({ kind: "file", id: fileId });
@@ -807,10 +1642,27 @@ export function MemoryPage() {
                     setDontAskSelectedDelete(false);
                     setConfirm({ kind: "files", ids });
                   }}
+                  onUndoPoint={() => pushBodyUndoRef.current()}
                   onMoveFile={(fileId, memoryId) => {
                     void onMoveFile(fileId, memoryId);
                   }}
+                  onOpenFolder={(id) => setSelectedId(id)}
                 />
+                {backlinks.length > 0 && (
+                  <div className="memory-backlinks">
+                    <p>{t("memory.backlinks")}</p>
+                    {backlinks.map((item) => (
+                      <button
+                        type="button"
+                        key={item.id}
+                        className="memory-backlink"
+                        onClick={() => setSelectedId(item.id)}
+                      >
+                        {item.title}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             </>
           ) : (
@@ -845,6 +1697,7 @@ export function MemoryPage() {
               const item = items.find((entry) => entry.id === folderMenu.id);
               setFolderMenu(null);
               if (!item) return;
+              if (!takeModal("folderEdit")) return;
               setFolderEdit({ kind: "rename", id: item.id, value: item.title });
             }}
           >
@@ -858,10 +1711,23 @@ export function MemoryPage() {
               const item = items.find((entry) => entry.id === folderMenu.id);
               setFolderMenu(null);
               if (!item) return;
+              if (!takeModal("folderEdit")) return;
               setFolderEdit({ kind: "tags", id: item.id, value: formatTagsInput(tagsText(item)) });
             }}
           >
             {t("memory.tags")}
+          </button>
+          <button
+            type="button"
+            className="memory-file-menu-item"
+            role="menuitem"
+            onClick={() => {
+              void onToggleFolderPin(folderMenu.id);
+            }}
+          >
+            {items.find((entry) => entry.id === folderMenu.id)?.pinned
+              ? t("memory.unpinFolder")
+              : t("memory.pinFolder")}
           </button>
           <button
             type="button"

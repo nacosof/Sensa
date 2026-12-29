@@ -1,6 +1,6 @@
 use crate::domain::graph::{GraphLinkDto, GraphNodeDto, GraphQuery, MemoryGraphDto};
-use crate::domain::memory::{primary_tag, MemoryItem};
-use std::collections::HashMap;
+use crate::domain::memory::{folder_link_titles, primary_tag, MemoryItem};
+use std::collections::{HashMap, HashSet};
 
 const KINDS: [&str; 8] = [
     "note", "chat", "idea", "doc", "link", "voice", "photo", "vault",
@@ -158,11 +158,50 @@ fn build_overview(items: &[MemoryItem], kinds: &[String]) -> MemoryGraphDto {
         links.push((-1, cluster_id(i)));
     }
 
-    for i in 0..tags.len() {
-        for j in (i + 1)..tags.len() {
-            if rng.next_f32() > 0.45 {
-                links.push((cluster_id(i), cluster_id(j)));
+    let mut title_to_item = HashMap::<String, &MemoryItem>::new();
+    for item in items {
+        let key = item.title.trim().to_lowercase();
+        if !key.is_empty() {
+            title_to_item.entry(key).or_insert(item);
+        }
+    }
+    let tag_index = tags
+        .iter()
+        .enumerate()
+        .map(|(i, tag)| (tag.as_str(), i))
+        .collect::<HashMap<_, _>>();
+    let mut seen = HashSet::<(i32, i32)>::new();
+    for item in items {
+        let tag = primary_tag(item);
+        if !tag_allowed(&tag, kinds) {
+            continue;
+        }
+        let Some(&from_i) = tag_index.get(tag.as_str()) else {
+            continue;
+        };
+        for title in folder_link_titles(&item.body) {
+            let Some(target) = title_to_item.get(&title.to_lowercase()) else {
+                continue;
+            };
+            if target.id == item.id {
+                continue;
             }
+            let target_tag = primary_tag(target);
+            if !tag_allowed(&target_tag, kinds) {
+                continue;
+            }
+            let Some(&to_i) = tag_index.get(target_tag.as_str()) else {
+                continue;
+            };
+            if from_i == to_i {
+                continue;
+            }
+            push_unique_link(
+                &mut links,
+                &mut seen,
+                cluster_id(from_i),
+                cluster_id(to_i),
+            );
         }
     }
 
@@ -232,7 +271,16 @@ fn build_network(
         });
     }
 
+    let mut title_to_id = HashMap::<String, i32>::new();
+    for (i, item) in selected.iter().enumerate() {
+        let key = item.title.trim().to_lowercase();
+        if !key.is_empty() {
+            title_to_id.entry(key).or_insert(i as i32);
+        }
+    }
+
     let mut links: Vec<(i32, i32)> = Vec::new();
+    let mut seen = HashSet::<(i32, i32)>::new();
     for (i, item) in selected.iter().enumerate() {
         let id = i as i32;
         links.push((-1, id));
@@ -243,12 +291,19 @@ fn build_network(
             }
             if let Some(&other) = id_by_uuid.get(token) {
                 if other != id {
-                    links.push((id, other));
+                    push_unique_link(&mut links, &mut seen, id, other);
                 }
             }
         }
         if i + 1 < selected.len() && primary_tag(selected[i]) == primary_tag(selected[i + 1]) {
-            links.push((id, (i + 1) as i32));
+            push_unique_link(&mut links, &mut seen, id, (i + 1) as i32);
+        }
+        for title in folder_link_titles(&item.body) {
+            if let Some(&other) = title_to_id.get(&title.to_lowercase()) {
+                if other != id {
+                    push_unique_link(&mut links, &mut seen, id, other);
+                }
+            }
         }
     }
 
@@ -272,6 +327,21 @@ fn build_network(
     let iterations = layout_iterations(bodies.len());
     relax(&mut bodies, &links, mid, world, iterations);
     finish(bodies, links, world, "network", total)
+}
+
+fn push_unique_link(
+    links: &mut Vec<(i32, i32)>,
+    seen: &mut HashSet<(i32, i32)>,
+    a: i32,
+    b: i32,
+) {
+    if a == b {
+        return;
+    }
+    let key = if a < b { (a, b) } else { (b, a) };
+    if seen.insert(key) {
+        links.push((a, b));
+    }
 }
 
 fn apply_degrees(bodies: &mut [Body], links: &[(i32, i32)]) {

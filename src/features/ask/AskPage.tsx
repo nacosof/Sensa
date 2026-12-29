@@ -52,6 +52,11 @@ type MenuId = "model" | "mode" | "chats" | "graph" | "graphKinds" | null;
 
 const ACTIVE_CHAT_KEY = "mmc.activeChatId";
 const SEARCH_RESULT_KEY = "mmc.askSearchResult";
+const ASK_MODE_KEY = "mmc.askMode";
+
+function readSavedMode(): Mode {
+  return localStorage.getItem(ASK_MODE_KEY) === "chat" ? "chat" : "search";
+}
 
 function readSavedSearch(): AskResult | null {
   try {
@@ -81,7 +86,7 @@ export function AskPage() {
   const navigate = useNavigate();
   const { open: settingsOpen, openSettings } = useSettingsModal();
   const { open: captureOpen, memoryEpoch } = useCaptureModal();
-  const [mode, setMode] = useState<Mode>("search");
+  const [mode, setMode] = useState<Mode>(() => readSavedMode());
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
   const [chats, setChats] = useState<ChatSession[]>([]);
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
@@ -361,6 +366,7 @@ export function AskPage() {
     setOpenMenu(null);
     if (next === mode) return;
     setMode(next);
+    localStorage.setItem(ASK_MODE_KEY, next);
     setQuery("");
     setError(null);
     setResult(null);

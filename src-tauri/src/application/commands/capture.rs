@@ -60,6 +60,8 @@ pub async fn capture_memory(
         related: String::new(),
         tags,
         deleted_at: String::new(),
+        pinned: false,
+        sort_order: 0,
     };
 
     {

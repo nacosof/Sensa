@@ -1,4 +1,4 @@
-use crate::domain::provider::{find_meta, ProviderConfig};
+use crate::domain::provider::{find_meta, is_configured, ProviderConfig};
 use rusqlite::{params, Connection, OptionalExtension};
 
 fn table_has_column(conn: &Connection, table: &str, column: &str) -> Result<bool, rusqlite::Error> {
@@ -145,14 +145,28 @@ pub fn first_config_for_provider(
     .optional()
 }
 
-pub fn resolve_active_config(conn: &Connection) -> Result<Option<ProviderConfig>, rusqlite::Error> {
-    let Some(active) = get_active_provider_id(conn)? else {
-        return Ok(None);
-    };
-    if let Some(config) = get_config_by_id(conn, &active)? {
-        return Ok(Some(config));
+fn first_configured_config(conn: &Connection) -> Result<Option<ProviderConfig>, rusqlite::Error> {
+    for config in list_configs(conn)? {
+        let Some(meta) = find_meta(&config.provider_id) else {
+            continue;
+        };
+        if is_configured(&meta, &config) {
+            return Ok(Some(config));
+        }
     }
-    first_config_for_provider(conn, &active)
+    Ok(None)
+}
+
+pub fn resolve_active_config(conn: &Connection) -> Result<Option<ProviderConfig>, rusqlite::Error> {
+    if let Some(active) = get_active_provider_id(conn)? {
+        if let Some(config) = get_config_by_id(conn, &active)? {
+            return Ok(Some(config));
+        }
+        if let Some(config) = first_config_for_provider(conn, &active)? {
+            return Ok(Some(config));
+        }
+    }
+    first_configured_config(conn)
 }
 
 pub fn insert_config(conn: &Connection, config: &ProviderConfig) -> Result<ProviderConfig, rusqlite::Error> {

@@ -49,6 +49,7 @@
 }
 
 .memory-nav-btn {
+  width: 100%;
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -63,6 +64,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+  user-select: none;
 }
 
 .memory-nav-btn svg {
@@ -82,6 +84,30 @@
   min-width: 0;
 }
 
+.memory-search-hit {
+  align-items: center;
+}
+
+.memory-search-hit-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.memory-search-hit-title,
+.memory-search-hit-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.memory-search-hit-detail {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
 .memory-nav-btn:hover {
   color: var(--ink);
   background: color-mix(in srgb, var(--ink) 5%, transparent);
@@ -92,11 +118,107 @@
   background: var(--accent-soft);
 }
 
+.memory-nav-slot {
+  min-width: 0;
+}
+
+.memory-nav.is-reordering {
+  user-select: none;
+}
+
+.memory-nav.is-reordering .memory-nav-btn {
+  opacity: 0.78;
+  transition:
+    opacity 0.18s ease,
+    transform 0.22s cubic-bezier(0.2, 0.9, 0.2, 1);
+}
+
+.memory-nav-ghost {
+  width: 100%;
+  border-radius: 10px;
+  border: 1px dashed color-mix(in srgb, var(--ink) 28%, var(--line));
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  box-sizing: border-box;
+}
+
+.memory-nav-float {
+  position: fixed;
+  z-index: 70;
+  margin: 0;
+  pointer-events: none;
+  box-sizing: border-box;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: grabbing;
+  box-shadow: 0 10px 24px color-mix(in srgb, #000 28%, transparent);
+  transform-origin: center center;
+  will-change: transform, top;
+}
+
+.memory-nav-split {
+  height: 1px;
+  margin: 6px 8px;
+  background: var(--line);
+}
+
 .memory-main {
+  position: relative;
   display: grid;
   grid-template-rows: minmax(0, 1fr);
   min-height: 0;
   background: var(--surface);
+}
+
+.memory-folder-find {
+  position: absolute;
+  top: 12px;
+  right: 20px;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.memory-folder-find-input {
+  width: 180px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.memory-folder-find-count {
+  min-width: 42px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: right;
+}
+
+.memory-folder-find-nav {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.memory-folder-find-nav:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+
+.memory-folder-find-nav:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .memory-main.is-dragover {
@@ -249,6 +371,49 @@
   min-height: 0;
 }
 
+.memory-folder-link {
+  display: inline;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.memory-folder-link.is-missing {
+  color: var(--muted);
+  text-decoration-style: dashed;
+  cursor: default;
+}
+
+.memory-backlinks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.memory-backlinks p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.memory-backlink {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
 .memory-note-canvas {
   display: grid;
   gap: 6px;
@@ -288,6 +453,15 @@
   touch-action: none;
 }
 
+.memory-marquee {
+  position: absolute;
+  z-index: 8;
+  box-sizing: border-box;
+  pointer-events: none;
+  border: 1px solid color-mix(in srgb, var(--ink) 55%, transparent);
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+
 .memory-free-node.is-selected {
   outline: 2px solid color-mix(in srgb, var(--accent, #6af) 80%, var(--ink));
   outline-offset: 3px;
@@ -307,7 +481,7 @@
 
 .memory-free-node.is-text {
   z-index: 3;
-  min-width: 120px;
+  min-width: 0;
   width: max-content;
   max-width: calc(100% - 32px);
 }
@@ -324,10 +498,21 @@
   padding: 0;
   border: 0;
   background: transparent;
-  cursor: text;
+  cursor: grab;
 }
 
-.memory-free-node.is-text.is-plain .memory-free-drag {
+.memory-free-node.is-text.is-selected,
+.memory-free-node.is-text.is-selected .memory-free-editor {
+  cursor: grab;
+  user-select: none;
+}
+
+.memory-free-node.is-text.is-selected.is-dragging,
+.memory-free-node.is-text.is-selected.is-dragging .memory-free-editor {
+  cursor: grabbing;
+}
+
+.memory-free-node.is-text .memory-free-drag {
   display: none;
 }
 
@@ -359,6 +544,12 @@
   min-height: 1.6em;
   width: auto;
   max-width: 100%;
+  cursor: grab;
+  user-select: none;
+}
+
+.memory-free-node.is-text.is-active .memory-free-editor {
+  min-width: 2ch;
   cursor: text;
   user-select: text;
 }
@@ -506,13 +697,7 @@
 
 .memory-free-node.is-file {
   cursor: grab;
-  min-width: 240px;
   overflow: visible;
-}
-
-.memory-free-node.is-file.is-audio {
-  min-width: 220px;
-  max-width: 360px;
 }
 
 .memory-free-node.is-file:has(.memory-audio-volume.is-open) {
@@ -522,8 +707,8 @@
 .memory-note-media-wrap {
   position: relative;
   box-sizing: border-box;
-  width: 450px;
-  height: 450px;
+  width: 360px;
+  height: 360px;
   max-width: 100%;
   overflow: hidden;
   border-radius: 8px;
@@ -645,10 +830,6 @@
   caret-color: var(--ink);
 }
 
-.memory-note-editor[contenteditable="false"] {
-  opacity: 0.7;
-}
-
 .memory-note-extras {
   display: grid;
   gap: 10px;
@@ -720,8 +901,8 @@
   position: relative;
   box-sizing: border-box;
   width: 100%;
-  min-width: 220px;
-  max-width: 360px;
+  min-width: 0;
+  max-width: none;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) minmax(48px, 1fr) auto auto;
   align-items: center;
@@ -907,7 +1088,7 @@
 
 .confirm-overlay {
   position: fixed;
-  inset: 0;
+  inset: 36px 0 0 0;
   z-index: 90;
   display: grid;
   place-items: center;
@@ -1023,7 +1204,7 @@
 
 .photo-lightbox {
   position: fixed;
-  inset: 0;
+  inset: 36px 0 0 0;
   z-index: 80;
   display: grid;
   place-items: center;
@@ -1392,4 +1573,12 @@
 .photo-lightbox-close:hover:not(:disabled) {
   color: #fff;
   background: color-mix(in srgb, #fff 14%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .memory-nav.is-reordering .memory-nav-btn,
+  .memory-nav-float,
+  .memory-nav-slot {
+    transition: none;
+  }
 }

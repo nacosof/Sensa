@@ -125,9 +125,9 @@ pub fn clear_provider(state: State<'_, AppState>, provider_id: String) -> Result
     let conn = state.db.lock().map_err(|e| e.to_string())?;
     load_config(&conn, &provider_id)?;
     sqlite::delete_config(&conn, &provider_id).map_err(|e| e.to_string())?;
-    let active = sqlite::get_active_provider_id(&conn).map_err(|e| e.to_string())?;
-    if active.as_deref() == Some(provider_id.as_str()) {
-        sqlite::clear_active_provider_id(&conn).map_err(|e| e.to_string())?;
+    match sqlite::resolve_active_config(&conn).map_err(|e| e.to_string())? {
+        Some(config) => sqlite::set_active_provider_id(&conn, &config.id).map_err(|e| e.to_string())?,
+        None => sqlite::clear_active_provider_id(&conn).map_err(|e| e.to_string())?,
     }
     Ok(())
 }

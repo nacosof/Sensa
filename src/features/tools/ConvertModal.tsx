@@ -9,6 +9,7 @@ import {
   saveConvertedImage,
   type PickedImage,
 } from "../../shared/api/tools";
+import { useModalPresence } from "../../shared/exclusiveModal";
 import { useT } from "../../shared/i18n/useT";
 import { IconDelete } from "../../shared/ui/IconDelete";
 import { CONVERT_FORMATS, type ConvertFormat } from "./ToolsPage";
@@ -38,6 +39,7 @@ export function ConvertModal({ onClose }: Props) {
   const fileRef = useRef<HTMLInputElement>(null);
   const busyRef = useRef(false);
   busyRef.current = busy;
+  useModalPresence("tool", true, onClose, busy);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {

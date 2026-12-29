@@ -112,41 +112,45 @@ export function TitleBar({ navCollapsed, onToggleNav }: TitleBarProps) {
           <>
             <button
               type="button"
-              className="title-bar-action"
+              className="title-bar-action is-window"
               title={t("title.minimize")}
               aria-label={t("title.minimize")}
               onClick={minimize}
             >
               <svg viewBox="0 0 12 12" aria-hidden="true">
-                <path d="M2 6h8" />
+                <path d="M2.5 6h7" />
               </svg>
             </button>
             <button
               type="button"
-              className="title-bar-action"
+              className="title-bar-action is-window"
               title={maximized ? t("title.restore") : t("title.maximize")}
               aria-label={maximized ? t("title.restore") : t("title.maximize")}
-              onClick={toggleMaximize}
+              onClick={(event) => {
+                event.currentTarget.blur();
+                void toggleMaximize();
+              }}
             >
               {maximized ? (
                 <svg viewBox="0 0 12 12" aria-hidden="true">
-                  <path d="M3.5 4.5h5v5h-5zM3.5 4.5V3h5.5v5.5H8" />
+                  <path d="M4.25 4.25V2.5H9.5V7.75" />
+                  <rect x="2.5" y="4.25" width="5.25" height="5.25" />
                 </svg>
               ) : (
                 <svg viewBox="0 0 12 12" aria-hidden="true">
-                  <rect x="2.5" y="2.5" width="7" height="7" rx="0.5" />
+                  <rect x="2.5" y="2.5" width="7" height="7" />
                 </svg>
               )}
             </button>
             <button
               type="button"
-              className="title-bar-action is-close"
+              className="title-bar-action is-window is-close"
               title={t("title.close")}
               aria-label={t("title.close")}
               onClick={close}
             >
               <svg viewBox="0 0 12 12" aria-hidden="true">
-                <path d="M3 3l6 6M9 3L3 9" />
+                <path d="M3.1 3.1l5.8 5.8M8.9 3.1L3.1 8.9" />
               </svg>
             </button>
           </>

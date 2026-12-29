@@ -1,10 +1,10 @@
 export const NOTE_TEXT_SEP = "\n\n\u241F\n\n";
 export const FILE_MARK_RE = /\u241Efile:([^\u241E\n]+)\u241E/g;
-export const PHOTO_SIZE = 450;
+export const PHOTO_SIZE = 360;
 export const TEXT_WIDTH = 320;
 
 export type CanvasNode =
-  | { type: "text"; id: string; x: number; y: number; w: number; value: string }
+  | { type: "text"; id: string; x: number; y: number; w: number; s?: number; value: string }
   | { type: "file"; id: string; x: number; y: number; w: number; h: number };
 
 export type CanvasDoc = {
@@ -24,6 +24,64 @@ export type DropPoint = {
 
 function newTextId() {
   return `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function createTextNodeId() {
+  return newTextId();
+}
+
+export type CanvasClipboardFile = {
+  id: string;
+  name: string;
+  mime: string;
+  kind: string;
+};
+
+export type CanvasClipboard = {
+  v: 1;
+  nodes: CanvasNode[];
+  files: CanvasClipboardFile[];
+};
+
+const CANVAS_CLIP_TYPE = "text/sensa-canvas";
+
+let canvasClipboard: CanvasClipboard | null = null;
+let canvasClipboardPlain = "";
+
+export function writeCanvasClipboard(
+  data: DataTransfer | null,
+  clip: CanvasClipboard,
+  plain: string,
+) {
+  canvasClipboard = clip;
+  canvasClipboardPlain = plain;
+  if (!data) return;
+  const raw = JSON.stringify(clip);
+  try {
+    data.setData(CANVAS_CLIP_TYPE, raw);
+  } catch {
+    data.setData("text/plain", plain);
+    return;
+  }
+  data.setData("text/plain", plain);
+}
+
+export function readCanvasClipboard(data: DataTransfer | null): CanvasClipboard | null {
+  const raw =
+    data?.getData(CANVAS_CLIP_TYPE) || data?.getData("application/x-sensa-canvas") || "";
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as CanvasClipboard;
+      if (parsed?.v === 1 && Array.isArray(parsed.nodes)) return parsed;
+    } catch {
+      return canvasClipboard;
+    }
+  }
+  if (!canvasClipboard) return null;
+  const plain = data?.getData("text/plain") ?? "";
+  if (plain && plain !== canvasClipboardPlain) return null;
+  if ((data?.files?.length ?? 0) > 0 && !raw) return null;
+  return canvasClipboard;
 }
 
 export function emptyCanvas(): CanvasDoc {
@@ -172,9 +230,21 @@ export function syncCanvasFiles(doc: CanvasDoc, fileIds: string[]): CanvasDoc {
   return { v: 1, nodes };
 }
 
+function compactNoteText(value: string) {
+  return value
+    .replace(/\r\n/g, "\n")
+    .replace(/\u00a0/g, " ")
+    .replace(/[ \t]+$/gm, "")
+    .trim();
+}
+
 export function normalizeNoteBody(body: string, fileIds: string[]) {
   const doc = migrateToCanvas(body, fileIds);
-  doc.nodes = doc.nodes.filter((node) => node.type !== "text" || node.value.trim());
+  doc.nodes = doc.nodes
+    .map((node) =>
+      node.type === "text" ? { ...node, value: compactNoteText(node.value) } : node,
+    )
+    .filter((node) => node.type !== "text" || node.value.trim());
   return serializeCanvas(doc);
 }
 

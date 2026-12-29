@@ -20,6 +20,7 @@ export type MessageKey =
   | "settings.appearance"
   | "settings.api"
   | "settings.storage"
+  | "settings.shortcuts"
   | "settings.language"
   | "settings.languageHint"
   | "settings.theme"
@@ -98,7 +99,6 @@ export type MessageKey =
   | "memory.subtitle"
   | "memory.filters"
   | "memory.all"
-  | "memory.search"
   | "memory.searchEmpty"
   | "memory.detail"
   | "memory.delete"
@@ -129,6 +129,8 @@ export type MessageKey =
   | "memory.cancel"
   | "memory.addText"
   | "memory.attachHere"
+  | "memory.editText"
+  | "memory.insertLink"
   | "memory.select"
   | "memory.deselect"
   | "memory.selectedCount"
@@ -139,6 +141,33 @@ export type MessageKey =
   | "memory.forwardEmpty"
   | "memory.forwardBack"
   | "memory.tags"
+  | "memory.pinFolder"
+  | "memory.unpinFolder"
+  | "memory.backlinks"
+  | "quickOpen.title"
+  | "quickOpen.placeholder"
+  | "quickOpen.empty"
+  | "globalSearch.title"
+  | "globalSearch.placeholder"
+  | "globalSearch.empty"
+  | "globalSearch.folder"
+  | "globalSearch.tag"
+  | "globalSearch.text"
+  | "globalSearch.file"
+  | "folderFind.title"
+  | "folderFind.placeholder"
+  | "folderFind.prev"
+  | "folderFind.next"
+  | "shortcuts.press"
+  | "shortcuts.reset"
+  | "shortcuts.accept"
+  | "shortcuts.conflict"
+  | "shortcuts.folderFind"
+  | "shortcuts.globalSearch"
+  | "shortcuts.quickOpen"
+  | "shortcuts.capture"
+  | "shortcuts.undo"
+  | "shortcuts.insertLink"
   | "memory.tagsPlaceholder"
   | "memory.dropNeedFolder"
   | "memory.dropHint"
@@ -297,6 +326,7 @@ const ru: Record<MessageKey, string> = {
   "settings.appearance": "Внешний вид",
   "settings.api": "API",
   "settings.storage": "Хранилище",
+  "settings.shortcuts": "Клавиши",
   "settings.language": "Язык",
   "settings.languageHint": "Интерфейс приложения",
   "settings.theme": "Оформление",
@@ -375,7 +405,6 @@ const ru: Record<MessageKey, string> = {
   "memory.subtitle": "Библиотека записей и файлов.",
   "memory.filters": "Теги",
   "memory.all": "Все",
-  "memory.search": "Название или #тег…",
   "memory.searchEmpty": "Ничего не найдено.",
   "memory.detail": "Запись",
   "memory.delete": "Удалить запись",
@@ -406,6 +435,8 @@ const ru: Record<MessageKey, string> = {
   "memory.cancel": "Отмена",
   "memory.addText": "Добавить текст",
   "memory.attachHere": "Прикрепить",
+  "memory.editText": "Изменить",
+  "memory.insertLink": "Вставить ссылку",
   "memory.select": "Выделить",
   "memory.deselect": "Снять выделение",
   "memory.selectedCount": "Выделено объектов: {count}",
@@ -416,6 +447,33 @@ const ru: Record<MessageKey, string> = {
   "memory.forwardEmpty": "Нет других папок",
   "memory.forwardBack": "Назад",
   "memory.tags": "Теги",
+  "memory.pinFolder": "Закрепить",
+  "memory.unpinFolder": "Открепить",
+  "memory.backlinks": "На эту папку ссылаются",
+  "quickOpen.title": "Перейти к папке",
+  "quickOpen.placeholder": "Название папки…",
+  "quickOpen.empty": "Папка не найдена.",
+  "globalSearch.title": "Поиск",
+  "globalSearch.placeholder": "Папка, текст, тег или файл…",
+  "globalSearch.empty": "Ничего не найдено.",
+  "globalSearch.folder": "Папка",
+  "globalSearch.tag": "Тег",
+  "globalSearch.text": "Текст",
+  "globalSearch.file": "Файл",
+  "folderFind.title": "Поиск в папке",
+  "folderFind.placeholder": "Текст или файл…",
+  "folderFind.prev": "Предыдущее",
+  "folderFind.next": "Следующее",
+  "shortcuts.press": "Нажми клавиши…",
+  "shortcuts.reset": "Сбросить",
+  "shortcuts.accept": "Принять",
+  "shortcuts.conflict": "Эта комбинация уже занята.",
+  "shortcuts.folderFind": "Поиск внутри папки",
+  "shortcuts.globalSearch": "Быстрый поиск всего",
+  "shortcuts.quickOpen": "Перейти к папке",
+  "shortcuts.capture": "Новая запись",
+  "shortcuts.undo": "Отменить",
+  "shortcuts.insertLink": "Вставить ссылку в текст",
   "memory.tagsPlaceholder": "#фотки #отдых",
   "memory.dropNeedFolder": "Сначала выбери папку слева.",
   "memory.dropHint": "Отпусти файлы в эту папку",
@@ -575,6 +633,7 @@ const en: Record<MessageKey, string> = {
   "settings.appearance": "Appearance",
   "settings.api": "API",
   "settings.storage": "Storage",
+  "settings.shortcuts": "Shortcuts",
   "settings.language": "Language",
   "settings.languageHint": "App interface language",
   "settings.theme": "Theme",
@@ -653,7 +712,6 @@ const en: Record<MessageKey, string> = {
   "memory.subtitle": "Library of entries and files.",
   "memory.filters": "Tags",
   "memory.all": "All",
-  "memory.search": "Name or #tag…",
   "memory.searchEmpty": "Nothing found.",
   "memory.detail": "Entry",
   "memory.delete": "Delete entry",
@@ -684,6 +742,8 @@ const en: Record<MessageKey, string> = {
   "memory.cancel": "Cancel",
   "memory.addText": "Add text",
   "memory.attachHere": "Attach",
+  "memory.editText": "Edit",
+  "memory.insertLink": "Insert link",
   "memory.select": "Select",
   "memory.deselect": "Deselect",
   "memory.selectedCount": "Selected: {count}",
@@ -694,6 +754,33 @@ const en: Record<MessageKey, string> = {
   "memory.forwardEmpty": "No other folders",
   "memory.forwardBack": "Back",
   "memory.tags": "Tags",
+  "memory.pinFolder": "Pin",
+  "memory.unpinFolder": "Unpin",
+  "memory.backlinks": "Linked from",
+  "quickOpen.title": "Go to folder",
+  "quickOpen.placeholder": "Folder name…",
+  "quickOpen.empty": "No folder found.",
+  "globalSearch.title": "Search",
+  "globalSearch.placeholder": "Folder, text, tag, or file…",
+  "globalSearch.empty": "Nothing found.",
+  "globalSearch.folder": "Folder",
+  "globalSearch.tag": "Tag",
+  "globalSearch.text": "Text",
+  "globalSearch.file": "File",
+  "folderFind.title": "Find in folder",
+  "folderFind.placeholder": "Text or file…",
+  "folderFind.prev": "Previous",
+  "folderFind.next": "Next",
+  "shortcuts.press": "Press keys…",
+  "shortcuts.reset": "Reset",
+  "shortcuts.accept": "Accept",
+  "shortcuts.conflict": "This combination is already used.",
+  "shortcuts.folderFind": "Find in folder",
+  "shortcuts.globalSearch": "Quick search everything",
+  "shortcuts.quickOpen": "Go to folder",
+  "shortcuts.capture": "New entry",
+  "shortcuts.undo": "Undo",
+  "shortcuts.insertLink": "Insert link in text",
   "memory.tagsPlaceholder": "#photos #vacation",
   "memory.dropNeedFolder": "Pick a folder on the left first.",
   "memory.dropHint": "Drop files into this folder",

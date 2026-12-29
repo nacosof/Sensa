@@ -1,6 +1,6 @@
 use rusqlite::{params, Connection, OptionalExtension};
 
-const LATEST: u32 = 5;
+const LATEST: u32 = 6;
 
 pub fn run(conn: &Connection) -> Result<(), rusqlite::Error> {
     conn.execute_batch(
@@ -21,6 +21,7 @@ pub fn run(conn: &Connection) -> Result<(), rusqlite::Error> {
             3 => migrate_v3(conn)?,
             4 => migrate_v4(conn)?,
             5 => migrate_v5(conn)?,
+            6 => migrate_v6(conn)?,
             _ => {}
         }
         set_version(conn, version)?;
@@ -143,5 +144,25 @@ fn migrate_v5(conn: &Connection) -> Result<(), rusqlite::Error> {
         "ALTER TABLE memory_items ADD COLUMN deleted_at TEXT NOT NULL DEFAULT ''",
         [],
     );
+    Ok(())
+}
+
+fn migrate_v6(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let _ = conn.execute(
+        "ALTER TABLE memory_items ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
+        [],
+    );
+    let _ = conn.execute(
+        "ALTER TABLE memory_items ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0",
+        [],
+    );
+    conn.execute(
+        "UPDATE memory_items SET sort_order = (
+            SELECT COUNT(*) FROM memory_items AS other
+            WHERE other.created_at > memory_items.created_at
+               OR (other.created_at = memory_items.created_at AND other.id > memory_items.id)
+         )",
+        [],
+    )?;
     Ok(())
 }

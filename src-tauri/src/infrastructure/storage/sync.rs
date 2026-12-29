@@ -41,6 +41,10 @@ pub struct CatalogItem {
     pub updated_at: String,
     #[serde(default)]
     pub deleted_at: String,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub sort_order: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -138,6 +142,8 @@ fn snapshot(state: &AppState) -> Result<MemoryCatalog, String> {
             tags: item.tags,
             updated_at,
             deleted_at: item.deleted_at,
+            pinned: item.pinned,
+            sort_order: item.sort_order,
         };
         if record.deleted_at.trim().is_empty() {
             items.push(record);
@@ -362,6 +368,8 @@ fn apply_catalog(state: &AppState, catalog: &MemoryCatalog) -> Result<(), String
                 related: item.related.clone(),
                 tags: item.tags.clone(),
                 deleted_at: String::new(),
+                pinned: item.pinned,
+                sort_order: item.sort_order,
             },
             &item.updated_at,
         )
@@ -386,6 +394,8 @@ fn apply_catalog(state: &AppState, catalog: &MemoryCatalog) -> Result<(), String
                 } else {
                     item.deleted_at.clone()
                 },
+                pinned: item.pinned,
+                sort_order: item.sort_order,
             },
             &item.updated_at,
         )
@@ -468,6 +478,8 @@ mod tests {
             tags: "фото".into(),
             updated_at: updated_at.into(),
             deleted_at: String::new(),
+            pinned: false,
+            sort_order: 0,
         }
     }
 

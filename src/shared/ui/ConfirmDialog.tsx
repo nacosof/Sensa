@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { useModalPresence } from "../exclusiveModal";
 
 type Props = {
   open: boolean;
@@ -29,6 +30,8 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: Props) {
+  useModalPresence("confirm", open, onCancel, busy === true);
+
   useEffect(() => {
     if (!open) return;
     function onKey(event: KeyboardEvent) {

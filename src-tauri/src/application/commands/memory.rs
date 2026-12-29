@@ -46,6 +46,30 @@ pub fn list_memory_files(
     sqlite::list_files_for_memory(&conn, &memory_id).map_err(|e| e.to_string())
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryFileIndexItem {
+    pub id: String,
+    pub name: String,
+    pub memory_id: String,
+}
+
+#[tauri::command]
+pub fn list_memory_file_index(
+    state: State<'_, AppState>,
+) -> Result<Vec<MemoryFileIndexItem>, String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    let rows = sqlite::list_memory_file_records(&conn).map_err(|e| e.to_string())?;
+    Ok(rows
+        .into_iter()
+        .map(|(file, memory_id, _)| MemoryFileIndexItem {
+            id: file.id,
+            name: file.name,
+            memory_id,
+        })
+        .collect())
+}
+
 #[tauri::command]
 pub async fn read_stored_file(
     state: State<'_, AppState>,
@@ -108,6 +132,8 @@ pub async fn add_memory(state: State<'_, AppState>, item: NewMemoryItem) -> Resu
         related: item.related,
         tags: if tags.is_empty() { "vault".into() } else { tags },
         deleted_at: String::new(),
+        pinned: false,
+        sort_order: 0,
     };
     {
         let conn = state.db.lock().map_err(|e| e.to_string())?;
@@ -167,6 +193,44 @@ pub async fn update_memory_tags(
     };
     storage::sync_if_enabled(state.inner()).await;
     Ok(item)
+}
+
+#[tauri::command]
+pub async fn set_memory_pinned(
+    state: State<'_, AppState>,
+    id: String,
+    pinned: bool,
+) -> Result<MemoryItem, String> {
+    let item = {
+        let conn = state.db.lock().map_err(|e| e.to_string())?;
+        if sqlite::get_item(&conn, &id)
+            .map_err(|e| e.to_string())?
+            .is_none()
+        {
+            return Err("Запись не найдена.".into());
+        }
+        sqlite::set_item_pinned(&conn, &id, pinned).map_err(|e| e.to_string())?;
+        sqlite::get_item(&conn, &id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "Запись не найдена.".to_string())?
+    };
+    storage::sync_if_enabled(state.inner()).await;
+    Ok(item)
+}
+
+#[tauri::command]
+pub async fn reorder_memory(
+    state: State<'_, AppState>,
+    pinned: Vec<String>,
+    rest: Vec<String>,
+) -> Result<Vec<MemoryItem>, String> {
+    let items = {
+        let conn = state.db.lock().map_err(|e| e.to_string())?;
+        sqlite::reorder_items(&conn, &pinned, &rest).map_err(|e| e.to_string())?;
+        sqlite::list_items(&conn, None).map_err(|e| e.to_string())?
+    };
+    storage::sync_if_enabled(state.inner()).await;
+    Ok(items)
 }
 
 #[tauri::command]

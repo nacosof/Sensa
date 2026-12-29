@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { takeModal } from "../../shared/exclusiveModal";
 import { useT } from "../../shared/i18n/useT";
 import type { MessageKey } from "../../shared/i18n/messages";
 import { ConvertModal } from "./ConvertModal";
@@ -39,10 +40,15 @@ export function ToolsPage() {
   const t = useT();
   const [open, setOpen] = useState<ToolId | null>(null);
 
+  function openTool(id: ToolId) {
+    if (!takeModal("tool")) return;
+    setOpen(id);
+  }
+
   return (
     <section className="tools-page">
       <div className="tools-grid">
-        <button type="button" className="tools-card" onClick={() => setOpen("photo")}>
+        <button type="button" className="tools-card" onClick={() => openTool("photo")}>
           <span className="tools-swatch" aria-hidden="true">
             <span className="tools-swatch-top">
               <span className="tools-swatch-title" />
@@ -66,7 +72,7 @@ export function ToolsPage() {
             <span>{t("tools.convertHint")}</span>
           </span>
         </button>
-        <button type="button" className="tools-card" onClick={() => setOpen("video")}>
+        <button type="button" className="tools-card" onClick={() => openTool("video")}>
           <span className="tools-swatch is-video" aria-hidden="true">
             <span className="tools-swatch-top">
               <span className="tools-swatch-title" />
@@ -90,7 +96,7 @@ export function ToolsPage() {
             <span>{t("tools.convertVideoHint")}</span>
           </span>
         </button>
-        <button type="button" className="tools-card" onClick={() => setOpen("audio")}>
+        <button type="button" className="tools-card" onClick={() => openTool("audio")}>
           <span className="tools-swatch is-audio" aria-hidden="true">
             <span className="tools-swatch-top">
               <span className="tools-swatch-title" />
@@ -114,7 +120,7 @@ export function ToolsPage() {
             <span>{t("tools.convertAudioHint")}</span>
           </span>
         </button>
-        <button type="button" className="tools-card" onClick={() => setOpen("document")}>
+        <button type="button" className="tools-card" onClick={() => openTool("document")}>
           <span className="tools-swatch is-document" aria-hidden="true">
             <span className="tools-swatch-top">
               <span className="tools-swatch-title" />
@@ -137,7 +143,7 @@ export function ToolsPage() {
           </span>
         </button>
         {GENERATORS.map((item) => (
-          <button key={item.id} type="button" className="tools-card" onClick={() => setOpen(item.id)}>
+          <button key={item.id} type="button" className="tools-card" onClick={() => openTool(item.id)}>
             <span className={`tools-swatch ${item.mark}`} aria-hidden="true">
               <span className="tools-swatch-top">
                 <span className="tools-swatch-title" />

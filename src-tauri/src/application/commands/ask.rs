@@ -16,16 +16,17 @@ pub async fn ask_memory(state: State<'_, AppState>, query: String) -> Result<Ask
 
     let now = Local::now();
     let timeline = timeline_range(&query, now);
-    let (matched, catalog, provider) = {
+    let (matched, provider, files) = {
         let conn = state.db.lock().map_err(|e| e.to_string())?;
-        let catalog = sqlite::list_history_items(&conn).map_err(|e| e.to_string())?;
         let matched = if let Some(range) = timeline.as_ref() {
+            let catalog = sqlite::list_history_items(&conn).map_err(|e| e.to_string())?;
             timeline_matches(&catalog, range, &query)
         } else {
             sqlite::search_history_items(&conn, &query).map_err(|e| e.to_string())?
         };
         let provider = active_provider(&conn)?;
-        (matched, catalog, provider)
+        let files = sqlite::list_memory_file_records(&conn).map_err(|e| e.to_string())?;
+        (matched, provider, files)
     };
 
     let fallback = if matched.is_empty() {
@@ -52,15 +53,15 @@ pub async fn ask_memory(state: State<'_, AppState>, query: String) -> Result<Ask
 
     let context_items = if timeline.is_some() {
         matched.iter().take(40).cloned().collect()
-    } else if catalog.len() <= 24 {
-        catalog
-    } else if matched.is_empty() {
-        catalog.into_iter().take(24).collect()
     } else {
         matched.clone()
     };
 
-    let context = memory_context(&context_items, 500);
+    let context = if context_items.is_empty() {
+        "По запросу в памяти ничего не нашлось.".to_string()
+    } else {
+        memory_context(&context_items, 500, &files)
+    };
     let today = now.format("%d.%m.%Y %H:%M").to_string();
 
     let messages = vec![
@@ -71,7 +72,11 @@ pub async fn ask_memory(state: State<'_, AppState>, query: String) -> Result<Ask
                  У каждой записи указано время сохранения.\n\
                  Если пользователь спрашивает, что сохранено сегодня, вчера, позавчера или в другой день, отвечай по этому времени.\n\
                  Удалённые записи остаются в истории: скажи, что они удалены, и что в них было.\n\
-                 Ответь на запрос пользователя по записям ниже.\n\
+                 Ответь на запрос пользователя по записям ниже коротко и обычным языком, называй записи их названиями.\n\
+                 Ниже уже результаты быстрого поиска по памяти: названия папок, текст, теги и имена файлов. Опирайся только на них.\n\
+                 В записях бывают файлы: фото, видео, аудио и другие. Если файлы указаны, они есть в папке, даже если ты не видишь их содержимое.\n\
+                 Не пиши id, оценки, служебные поля и не копируй список памяти.\n\
+                 Подходящие папки приложение покажет отдельно.\n\
                  Если подходящих записей нет, скажи об этом прямо и ничего не выдумывай.\n\
                  Отвечай на языке пользователя.\n\
                  Последней строкой напиши IDS: и через запятую id подходящих записей, либо IDS: none."
@@ -86,7 +91,12 @@ pub async fn ask_memory(state: State<'_, AppState>, query: String) -> Result<Ask
     ];
 
     let raw = llm::chat_completion(&meta, &config, &messages).await?;
-    let (answer, ids) = split_search_answer(&raw);
+    let (answer, mut ids) = split_search_answer(&raw);
+    for id in find_uuids(&raw) {
+        if !ids.iter().any(|existing| existing == &id) {
+            ids.push(id);
+        }
+    }
     let items = if ids.is_empty() {
         matched.clone()
     } else {
@@ -110,13 +120,15 @@ pub async fn ask_memory(state: State<'_, AppState>, query: String) -> Result<Ask
         if let Some(range) = timeline.as_ref() {
             timeline_listing(range, &matched, &query)
         } else if answer.is_empty() {
-            fallback
+            fallback.clone()
         } else {
             answer
         }
     } else {
         answer
     };
+    let answer = clean_search_answer(&answer);
+    let answer = if answer.is_empty() { fallback } else { answer };
 
     Ok(AskResult {
         query,
@@ -192,6 +204,83 @@ fn split_search_answer(raw: &str) -> (String, Vec<String>) {
     (answer_lines.join("\n").trim().to_string(), ids)
 }
 
+fn uuid_at(text: &str, start: usize) -> bool {
+    let bytes = text.as_bytes();
+    if start + 36 > bytes.len() {
+        return false;
+    }
+    let groups = [8usize, 4, 4, 4, 12];
+    let mut index = start;
+    for (group, len) in groups.iter().enumerate() {
+        for _ in 0..*len {
+            if !bytes[index].is_ascii_hexdigit() {
+                return false;
+            }
+            index += 1;
+        }
+        if group < 4 {
+            if bytes[index] != b'-' {
+                return false;
+            }
+            index += 1;
+        }
+    }
+    true
+}
+
+fn find_uuids(text: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    let bytes = text.as_bytes();
+    let mut index = 0;
+    while index + 36 <= bytes.len() {
+        if uuid_at(text, index) {
+            ids.push(text[index..index + 36].to_string());
+            index += 36;
+        } else {
+            index += 1;
+        }
+    }
+    ids
+}
+
+fn is_catalog_line(line: &str) -> bool {
+    let trimmed = line.trim().trim_start_matches(|ch: char| {
+        ch.is_ascii_digit() || ch == '.' || ch == ')' || ch == '-' || ch.is_whitespace()
+    });
+    let lower = trimmed.to_lowercase();
+    lower.starts_with("содержание")
+        || lower.starts_with("теги")
+        || lower.starts_with("оценка")
+        || lower.starts_with("примечание")
+        || lower.starts_with("content")
+        || lower.starts_with("tags")
+        || lower.starts_with("score")
+        || lower.starts_with("note:")
+        || lower.contains("id=")
+        || !find_uuids(line).is_empty()
+}
+
+fn clean_search_answer(answer: &str) -> String {
+    let mut lines = Vec::new();
+    for line in answer.lines() {
+        if is_catalog_line(line) {
+            continue;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            if lines.last().is_some_and(|prev: &String| !prev.is_empty()) {
+                lines.push(String::new());
+            }
+            continue;
+        }
+        lines.push(trimmed.to_string());
+    }
+    while lines.last().is_some_and(|line| line.is_empty()) {
+        lines.pop();
+    }
+    lines.join("\n")
+}
+
 #[tauri::command]
 pub async fn chat_memory(
     state: State<'_, AppState>,
@@ -217,7 +306,7 @@ pub async fn chat_memory(
         stored_files.push(storage::store_attachment(state.inner(), item).await?);
     }
 
-    let (meta, config, items, mut history, count_before, current_title) = {
+    let (meta, config, items, mut history, count_before, current_title, files) = {
         let conn = state.db.lock().map_err(|e| e.to_string())?;
         let chat = sqlite::get_chat(&conn, &chat_id)
             .map_err(|e| e.to_string())?
@@ -272,22 +361,12 @@ pub async fn chat_memory(
         } else {
             message.clone()
         };
-        let catalog = sqlite::list_history_items(&conn).map_err(|e| e.to_string())?;
         let mut items = if let Some(range) = timeline_range(&search_seed, Local::now()) {
+            let catalog = sqlite::list_history_items(&conn).map_err(|e| e.to_string())?;
             timeline_matches(&catalog, &range, &search_seed)
         } else {
             sqlite::search_history_items(&conn, &search_seed).map_err(|e| e.to_string())?
         };
-        if timeline_range(&search_seed, Local::now()).is_none() && items.len() < 4 {
-            for item in catalog.into_iter().take(8) {
-                if !items.iter().any(|existing| existing.id == item.id) {
-                    items.push(item);
-                }
-                if items.len() >= 8 {
-                    break;
-                }
-            }
-        }
         let item_limit = if timeline_range(&search_seed, Local::now()).is_some() {
             40
         } else {
@@ -297,7 +376,8 @@ pub async fn chat_memory(
             items.truncate(item_limit);
         }
 
-        (meta, config, items, history, count_before, chat.title)
+        let files = sqlite::list_memory_file_records(&conn).map_err(|e| e.to_string())?;
+        (meta, config, items, history, count_before, chat.title, files)
     };
 
     if let Some(last) = history.last_mut() {
@@ -310,18 +390,20 @@ pub async fn chat_memory(
         if timeline_range(&message, Local::now()).is_some() {
             "За этот период в Timeline записей нет.".to_string()
         } else {
-            "В памяти пользователя пока нет записей.".to_string()
+            "По запросу в памяти ничего не нашлось.".to_string()
         }
     } else {
-        memory_context(&items, 600)
+        memory_context(&items, 600, &files)
     };
     let today = Local::now().format("%d.%m.%Y %H:%M").to_string();
 
     let system = format!(
         "Ты личный ассистент. У тебя есть доступ к локальной памяти пользователя и Timeline.\n\
+         Ниже уже результаты быстрого поиска по памяти: названия папок, текст, теги и имена файлов. Опирайся на них, если они помогают ответить.\n\
          Сейчас {today}. У каждой записи указано время сохранения.\n\
          Если пользователь спрашивает, что сохранено сегодня, вчера, позавчера или в другой день, отвечай по этому времени.\n\
          Удалённые записи остаются в истории: скажи, что они удалены, и что в них было.\n\
+         В записях бывают файлы: фото, видео, аудио и другие. Если файлы указаны, они есть в папке, даже если ты не видишь их содержимое.\n\
          Используй записи только если они реально помогают ответить на текущий вопрос.\n\
          Не предлагай случайные темы из памяти и не упоминай название приложения.\n\
          Если в памяти нет нужного — скажи об этом прямо.\n\
@@ -541,7 +623,91 @@ struct TimelineRange {
     empty_answer: String,
 }
 
-fn memory_context(items: &[MemoryItem], body_limit: usize) -> String {
+fn file_kind_label(kind: &str, mime: &str, name: &str) -> &'static str {
+    let kind = kind.trim().to_lowercase();
+    let mime = mime.trim().to_lowercase();
+    let name = name.trim().to_lowercase();
+    if kind == "image" || mime.starts_with("image/") || has_ext(&name, &["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif", "ico", "tif", "tiff"]) {
+        "фото"
+    } else if kind == "video" || mime.starts_with("video/") || has_ext(&name, &["mp4", "mov", "webm", "mkv", "avi", "m4v", "wmv", "mpg", "3gp"]) {
+        "видео"
+    } else if kind == "audio" || mime.starts_with("audio/") || has_ext(&name, &["mp3", "wav", "flac", "aac", "ogg", "m4a"]) {
+        "аудио"
+    } else {
+        "файл"
+    }
+}
+
+fn has_ext(name: &str, exts: &[&str]) -> bool {
+    exts.iter().any(|ext| name.ends_with(&format!(".{ext}")))
+}
+
+fn canvas_file_ids(body: &str) -> Vec<String> {
+    let trimmed = body.trim();
+    if !trimmed.starts_with('{') {
+        return Vec::new();
+    }
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+        return Vec::new();
+    };
+    let Some(nodes) = value.get("nodes").and_then(|nodes| nodes.as_array()) else {
+        return Vec::new();
+    };
+    nodes
+        .iter()
+        .filter_map(|node| {
+            if node.get("type").and_then(|kind| kind.as_str()) != Some("file") {
+                return None;
+            }
+            node.get("id")
+                .and_then(|id| id.as_str())
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_string)
+        })
+        .collect()
+}
+
+fn files_label(item: &MemoryItem, files: &[(crate::domain::file::StoredFile, String, String)]) -> String {
+    let mut parts = Vec::new();
+    let mut seen = Vec::new();
+    for (file, memory_id, _) in files {
+        if memory_id != &item.id {
+            continue;
+        }
+        seen.push(file.id.clone());
+        parts.push(format!(
+            "{} ({})",
+            file.name,
+            file_kind_label(&file.kind, &file.mime, &file.name)
+        ));
+    }
+    for id in canvas_file_ids(&item.body) {
+        if seen.iter().any(|existing| existing == &id) {
+            continue;
+        }
+        if let Some((file, _, _)) = files.iter().find(|(file, _, _)| file.id == id) {
+            parts.push(format!(
+                "{} ({})",
+                file.name,
+                file_kind_label(&file.kind, &file.mime, &file.name)
+            ));
+        } else {
+            parts.push("файл".into());
+        }
+    }
+    if parts.is_empty() {
+        "нет".into()
+    } else {
+        parts.join(", ")
+    }
+}
+
+fn memory_context(
+    items: &[MemoryItem],
+    body_limit: usize,
+    files: &[(crate::domain::file::StoredFile, String, String)],
+) -> String {
     if items.is_empty() {
         return "В памяти пока нет записей.".to_string();
     }
@@ -550,7 +716,7 @@ fn memory_context(items: &[MemoryItem], body_limit: usize) -> String {
         .map(|item| {
             let body: String = plain_memory_body(&item.body).chars().take(body_limit).collect();
             format!(
-                "- id={} | сохранено {}{} | {} | теги: {} | {}",
+                "- id={} | сохранено {}{} | {} | теги: {} | файлы: {} | {}",
                 item.id,
                 saved_label(item),
                 if item.deleted_at.trim().is_empty() {
@@ -564,7 +730,12 @@ fn memory_context(items: &[MemoryItem], body_limit: usize) -> String {
                 } else {
                     item.tags.as_str()
                 },
-                body
+                files_label(item, files),
+                if body.trim().is_empty() {
+                    "текст: нет"
+                } else {
+                    body.as_str()
+                }
             )
         })
         .collect::<Vec<_>>()
@@ -791,6 +962,8 @@ mod tests {
             related: String::new(),
             tags: String::new(),
             deleted_at: String::new(),
+            pinned: false,
+            sort_order: 0,
         }
     }
 
@@ -819,5 +992,54 @@ mod tests {
         let saved_before = timeline_matches(&catalog, &before, "что я позавчера сохранил");
         assert_eq!(saved_yesterday.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), ["yday"]);
         assert_eq!(saved_before.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), ["before"]);
+    }
+
+    #[test]
+    fn search_answer_hides_record_ids_and_catalog_fields() {
+        let raw = "Сейчас в памяти у тебя есть следующие записи:\n\n\
+1. c5f51bc4-bc99-4545-b5fc-9b7cf318bbd8 — сохранено 29.12.2026 22:05\n\
+Содержание: «сэксе»\n\
+Теги: секс\n\
+Оценка: 2\n\n\
+2. 9de86e8c-3996-4ed9-b36d-9ff03d7d46d8 — сохранено 29.12.2026 21:43\n\
+Содержание: «ывавыа»\n\
+Теги: ы\n\
+Примечание: «ывавы»";
+        assert_eq!(
+            clean_search_answer(raw),
+            "Сейчас в памяти у тебя есть следующие записи:"
+        );
+        assert_eq!(
+            find_uuids(raw),
+            [
+                "c5f51bc4-bc99-4545-b5fc-9b7cf318bbd8",
+                "9de86e8c-3996-4ed9-b36d-9ff03d7d46d8"
+            ]
+        );
+    }
+
+    #[test]
+    fn memory_context_lists_photo_files() {
+        let now = Local.with_ymd_and_hms(2026, 12, 29, 22, 5, 0).unwrap();
+        let folder = item("folder", "сэксе", now);
+        let files = vec![(
+            crate::domain::file::StoredFile {
+                id: "file-1".into(),
+                kind: "image".into(),
+                name: "cat.jpg".into(),
+                mime: "image/jpeg".into(),
+                size_bytes: 12,
+                sha256: String::new(),
+                rel_path: String::new(),
+                remote_path: String::new(),
+                created_at: now.to_rfc3339(),
+                chat_id: None,
+                message_id: None,
+            },
+            "folder".into(),
+            String::new(),
+        )];
+        let context = memory_context(&[folder], 500, &files);
+        assert!(context.contains("cat.jpg (фото)"));
     }
 }

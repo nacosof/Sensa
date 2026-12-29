@@ -6,8 +6,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { takeModal } from "../../shared/exclusiveModal";
 
-export type SettingsTab = "appearance" | "api" | "storage";
+export type SettingsTab = "appearance" | "api" | "storage" | "shortcuts";
 
 type SettingsModalContextValue = {
   open: boolean;
@@ -24,6 +25,7 @@ export function SettingsModalProvider({ children }: { children: ReactNode }) {
   const [tab, setTab] = useState<SettingsTab>("appearance");
 
   const openSettings = useCallback((nextTab: SettingsTab = "appearance") => {
+    if (!takeModal("settings")) return;
     setTab(nextTab);
     setOpen(true);
   }, []);

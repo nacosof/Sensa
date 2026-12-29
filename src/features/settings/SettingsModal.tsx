@@ -1,27 +1,43 @@
 import { useEffect } from "react";
 import { useT } from "../../shared/i18n/useT";
+import { isShortcutCapturing } from "../../shared/shortcuts";
 import { IconDelete } from "../../shared/ui/IconDelete";
 import { AppearanceSettingsPage } from "./AppearanceSettingsPage";
 import { ApiSettingsPage } from "./ApiSettingsPage";
 import { StorageSettingsPage } from "./StorageSettingsPage";
+import { ShortcutsSettingsPage } from "./ShortcutsSettingsPage";
+import { useModalPresence } from "../../shared/exclusiveModal";
 import { useSettingsModal, type SettingsTab } from "./SettingsModalContext";
 
-const TABS: SettingsTab[] = ["appearance", "api", "storage"];
+const TABS: SettingsTab[] = ["appearance", "api", "storage", "shortcuts"];
 
-function tabLabel(tab: SettingsTab, t: (key: "settings.appearance" | "settings.api" | "settings.storage") => string) {
+function tabLabel(
+  tab: SettingsTab,
+  t: (
+    key:
+      | "settings.appearance"
+      | "settings.api"
+      | "settings.storage"
+      | "settings.shortcuts",
+  ) => string,
+) {
   if (tab === "appearance") return t("settings.appearance");
   if (tab === "api") return t("settings.api");
-  return t("settings.storage");
+  if (tab === "storage") return t("settings.storage");
+  return t("settings.shortcuts");
 }
 
 export function SettingsModal() {
   const t = useT();
   const { open, tab, setTab, closeSettings } = useSettingsModal();
+  useModalPresence("settings", open, closeSettings);
 
   useEffect(() => {
     if (!open) return;
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") closeSettings();
+      if (event.key !== "Escape") return;
+      if (isShortcutCapturing()) return;
+      closeSettings();
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -71,8 +87,10 @@ export function SettingsModal() {
               <AppearanceSettingsPage />
             ) : tab === "api" ? (
               <ApiSettingsPage />
-            ) : (
+            ) : tab === "storage" ? (
               <StorageSettingsPage />
+            ) : (
+              <ShortcutsSettingsPage />
             )}
           </div>
         </div>

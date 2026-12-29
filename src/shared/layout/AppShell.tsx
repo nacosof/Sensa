@@ -1,7 +1,12 @@
-import { NavLink, Outlet } from "react-router-dom";
+import { useEffect } from "react";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { GlobalSearch } from "../../features/memory/GlobalSearch";
+import { QuickOpen } from "../../features/memory/QuickOpen";
 import { useCaptureModal } from "../../features/capture/CaptureModalContext";
 import { SettingsModal } from "../../features/settings/SettingsModal";
 import { useSettingsModal } from "../../features/settings/SettingsModalContext";
+import { watchModKeys } from "../hotkey";
+import { matchesAction } from "../shortcuts";
 import { useT } from "../i18n/useT";
 import { IconMemory, IconPlus, IconSearch, IconSettings, IconTimeline, IconTools } from "../ui/icons";
 import { TitleBar } from "./TitleBar";
@@ -12,6 +17,30 @@ export function AppShell() {
   const { openSettings } = useSettingsModal();
   const { openCapture } = useCaptureModal();
   const { width, collapsed, resizing, showLabels, toggleCollapsed, startResize } = useSideNav();
+  const location = useLocation();
+  const onMemory = location.pathname.startsWith("/memory");
+
+  useEffect(() => {
+    watchModKeys();
+    function onKeyDown(event: KeyboardEvent) {
+      if (!matchesAction(event, "capture")) return;
+      event.preventDefault();
+      openCapture();
+    }
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [openCapture]);
+
+  useEffect(() => {
+    if (onMemory) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (!matchesAction(event, "folderFind")) return;
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [onMemory]);
 
   return (
     <div className={`app-frame${resizing ? " is-resizing" : ""}`}>
@@ -92,6 +121,8 @@ export function AppShell() {
         </div>
       </div>
       <SettingsModal />
+      <QuickOpen />
+      <GlobalSearch />
     </div>
   );
 }

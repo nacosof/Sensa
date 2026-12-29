@@ -49,6 +49,14 @@ export function updateMemoryTags(id: string, tags: string) {
   return invoke<MemoryItem>("update_memory_tags", { id, tags });
 }
 
+export function setMemoryPinned(id: string, pinned: boolean) {
+  return invoke<MemoryItem>("set_memory_pinned", { id, pinned });
+}
+
+export function reorderMemory(pinned: string[], rest: string[]) {
+  return invoke<MemoryItem[]>("reorder_memory", { pinned, rest });
+}
+
 export function attachMemoryFiles(memoryId: string, attachments: ChatAttachment[]) {
   return invoke<StoredFileDto[]>("attach_memory_files", {
     memoryId,
@@ -66,6 +74,16 @@ export function moveMemoryFile(fileId: string, memoryId: string) {
 
 export function listMemoryFiles(memoryId: string) {
   return invoke<StoredFileDto[]>("list_memory_files", { memoryId });
+}
+
+export type MemoryFileIndexItem = {
+  id: string;
+  name: string;
+  memoryId: string;
+};
+
+export function listMemoryFileIndex() {
+  return invoke<MemoryFileIndexItem[]>("list_memory_file_index");
 }
 
 export function readStoredFile(fileId: string) {

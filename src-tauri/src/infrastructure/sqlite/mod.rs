@@ -20,11 +20,12 @@ pub use file_repo::{
 };
 pub use memory_repo::{
     get_item, insert_item, list_history_items, list_item_stamps, list_items, mark_item_deleted,
-    rename_item, search_history_items, update_item_body, update_item_tags, upsert_item,
+    rename_item, reorder_items, search_history_items, set_item_pinned, update_item_body,
+    update_item_tags, upsert_item,
 };
 pub use sync_repo::{list_tombstones, remember_deleted};
 pub use provider_repo::{
-    clear_active_provider_id, delete_config, empty_config, get_active_provider_id, get_config_by_id,
+    clear_active_provider_id, delete_config, empty_config, get_config_by_id,
     insert_config, list_configs, resolve_active_config, set_active_provider_id, update_config,
 };
 pub use settings_repo::{get_setting, set_setting};

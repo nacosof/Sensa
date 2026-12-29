@@ -7,6 +7,8 @@ export type MemoryItem = {
   related: string;
   tags: string;
   deletedAt?: string;
+  pinned?: boolean;
+  sortOrder?: number;
 };
 
 export type AskResult = {

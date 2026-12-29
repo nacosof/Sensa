@@ -5,6 +5,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { useModalPresence } from "../../shared/exclusiveModal";
 import { useT } from "../../shared/i18n/useT";
 import { IconDelete } from "../../shared/ui/IconDelete";
 import { IconChevron } from "../../shared/ui/icons";
@@ -69,6 +70,7 @@ function zoomPhotoOffset(
 
 export function PhotoLightbox({ files, index, onClose, onIndexChange }: Props) {
   const t = useT();
+  useModalPresence("lightbox", true, onClose);
   const current = files[index] ?? null;
   const zoomRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);

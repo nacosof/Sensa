@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from "react";
+import { useModalPresence } from "../../shared/exclusiveModal";
 import { useT } from "../../shared/i18n/useT";
 import { IconDelete } from "../../shared/ui/IconDelete";
 
@@ -11,6 +12,7 @@ type Props = {
 
 export function ToolModal({ title, onClose, children, className }: Props) {
   const t = useT();
+  useModalPresence("tool", true, onClose);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {

@@ -1,6 +1,6 @@
 .settings-overlay {
   position: fixed;
-  inset: 0;
+  inset: 36px 0 0 0;
   z-index: 80;
   display: grid;
   place-items: center;
@@ -10,7 +10,7 @@
 
 .settings-modal {
   width: min(920px, 100%);
-  height: min(640px, calc(100vh - 56px));
+  height: min(640px, calc(100vh - 92px));
   display: grid;
   grid-template-columns: 200px minmax(0, 1fr);
   border: 1px solid var(--line);
@@ -624,7 +624,110 @@
   transform: none;
 }
 
+.shortcuts-list {
+  display: grid;
+  gap: 8px;
+}
+
+.shortcuts-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.shortcuts-bind {
+  min-width: 120px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.shortcuts-bind.is-listening {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.shortcuts-error {
+  margin: 10px 0 0;
+  color: light-dark(#8a2f2f, #ef9a9a);
+  font-size: 12px;
+}
+
+.shortcuts-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.shortcuts-reset,
+.shortcuts-accept {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  padding: 7px 12px;
+  cursor: pointer;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    transform 160ms ease;
+}
+
+.shortcuts-reset:hover {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  border-color: color-mix(in srgb, var(--ink) 24%, var(--line));
+  transform: translateY(-1px);
+}
+
+.shortcuts-reset:active {
+  transform: translateY(0);
+}
+
+.shortcuts-accept {
+  border-color: color-mix(in srgb, var(--ink) 18%, var(--line));
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+
+.shortcuts-accept:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 14%, transparent);
+  border-color: color-mix(in srgb, var(--ink) 32%, var(--line));
+  transform: translateY(-1px);
+}
+
+.shortcuts-accept:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.shortcuts-accept:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .shortcuts-reset,
+  .shortcuts-accept {
+    transition: none;
+  }
+
+  .shortcuts-reset:hover,
+  .shortcuts-reset:active,
+  .shortcuts-accept:hover:not(:disabled),
+  .shortcuts-accept:active:not(:disabled) {
+    transform: none;
+  }
+
   .api-actions .storage-help-btn:hover:not(:disabled) {
     transform: none;
   }

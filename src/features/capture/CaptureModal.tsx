@@ -24,6 +24,7 @@ import {
   revokeAttachment,
   toChatAttachments,
 } from "../ask/attachments";
+import { useModalPresence } from "../../shared/exclusiveModal";
 import { useCaptureModal } from "./CaptureModalContext";
 
 export function CaptureModal() {
@@ -34,6 +35,7 @@ export function CaptureModal() {
   const [tags, setTags] = useState("");
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const [busy, setBusy] = useState(false);
+  useModalPresence("capture", open, closeCapture, busy);
   const [error, setError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [saved, setSaved] = useState(false);

@@ -6,6 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { takeModal } from "../../shared/exclusiveModal";
 
 type CaptureModalContextValue = {
   open: boolean;
@@ -23,7 +24,10 @@ export function CaptureModalProvider({ children }: { children: ReactNode }) {
   const [memoryEpoch, setMemoryEpoch] = useState(0);
   const [lastCapturedId, setLastCapturedId] = useState<string | null>(null);
 
-  const openCapture = useCallback(() => setOpen(true), []);
+  const openCapture = useCallback(() => {
+    if (!takeModal("capture")) return;
+    setOpen(true);
+  }, []);
   const closeCapture = useCallback(() => setOpen(false), []);
   const bumpMemory = useCallback((id?: string | null) => {
     setLastCapturedId(id ?? null);
