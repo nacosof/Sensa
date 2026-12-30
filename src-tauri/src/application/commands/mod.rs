@@ -13,7 +13,7 @@ mod settings;
 mod storage;
 
 pub use ask::{ask_memory, chat_memory};
-pub use attachments::prepare_chat_attachments;
+pub use attachments::{open_external_url, prepare_chat_attachments, read_clipboard_text};
 pub use capture::capture_memory;
 pub use convert::{
     convert_image_bytes, convert_image_path, pick_image_file, preview_image_bytes, preview_image_path,
@@ -32,7 +32,7 @@ pub use chats::{create_chat, delete_chat, get_chat_messages, list_chats};
 pub use graph::memory_graph;
 pub use memory::{
     add_memory, attach_memory_files, delete_memory, delete_memory_file, get_memory, list_memory,
-    list_memory_file_index, list_memory_files, list_timeline, move_memory_file, read_stored_file, rename_memory,
+    list_memory_file_index, list_memory_files, list_timeline, move_memory_file, open_stored_file, read_stored_file, rename_memory,
     reorder_memory, set_memory_pinned, update_memory_body, update_memory_tags,
 };
 pub use providers::{

@@ -90,6 +90,10 @@ export function readStoredFile(fileId: string) {
   return invoke<{ mime: string; data: string }>("read_stored_file", { fileId });
 }
 
+export function openStoredFile(fileId: string) {
+  return invoke<void>("open_stored_file", { fileId });
+}
+
 export function askMemory(query: string) {
   return invoke<AskResult>("ask_memory", { query });
 }
@@ -113,6 +117,10 @@ export function prepareChatAttachments(paths: string[], limit?: number) {
   });
 }
 
+export function openExternalUrl(url: string) {
+  return invoke<void>("open_external_url", { url });
+}
+
 export function addMemory(item: {
   kind: string;
   title: string;
@@ -120,6 +128,10 @@ export function addMemory(item: {
   related?: string;
 }) {
   return invoke<MemoryItem>("add_memory", { item });
+}
+
+export function readClipboardText() {
+  return invoke<string>("read_clipboard_text");
 }
 
 export function captureMemory(input: {

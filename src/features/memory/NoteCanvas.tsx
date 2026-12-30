@@ -1,12 +1,14 @@
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ChangeEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from "react";
-import { readStoredFile, type StoredFileDto } from "../../shared/api/memory";
+import { openExternalUrl, readStoredFile, type StoredFileDto } from "../../shared/api/memory";
 import { matchesAction, matchesSaveShortcut } from "../../shared/shortcuts";
 import { useT } from "../../shared/i18n/useT";
 import { IconDelete } from "../../shared/ui/IconDelete";
@@ -18,7 +20,7 @@ import {
   IconVolume,
   IconVolumeMute,
 } from "../../shared/ui/icons";
-import { findFolderByTitle, folderLinkParts } from "./folderLinks";
+import { canvasTextParts, findFolderByTitle, shortenUrl } from "./folderLinks";
 import { ensureMedia, peekMedia } from "./mediaCache";
 import {
   PHOTO_SIZE,
@@ -52,6 +54,7 @@ type TextMenuState = {
   textId: string;
   x: number;
   y: number;
+  url?: string;
 };
 
 type EmptyMenuState = {
@@ -170,13 +173,19 @@ function paintTextEditor(
   folders: { id: string; title: string }[],
 ) {
   if (editing) {
+    const viewingLinks = Boolean(el.querySelector(".memory-url-link, .memory-folder-link"));
     el.dataset.paint = "edit";
-    if (readEditorText(el) !== value) writeEditorText(el, value);
+    if (viewingLinks || readEditorText(el) !== value) writeEditorText(el, value);
     return;
   }
   const text = compactTextValue(value);
-  const html = folderLinkParts(text)
+  const html = canvasTextParts(text)
     .map((part) => {
+      if (part.url) {
+        const href = escapeHtml(part.url);
+        const label = escapeHtml(shortenUrl(part.url));
+        return `<button type="button" class="memory-url-link" data-url="${href}" title="${href}">${label}</button>`;
+      }
       if (!part.title) return escapeHtml(part.text);
       const title = escapeHtml(part.title);
       if (!findFolderByTitle(folders, part.title)) {
@@ -225,6 +234,10 @@ function readEditorText(el: HTMLElement) {
     const tag = (node as HTMLElement).tagName;
     if (tag === "BR") {
       value += "\n";
+      return;
+    }
+    if ((node as HTMLElement).classList.contains("memory-url-link")) {
+      value += (node as HTMLElement).dataset.url ?? "";
       return;
     }
     if ((tag === "DIV" || tag === "P") && value && !value.endsWith("\n")) value += "\n";
@@ -340,6 +353,77 @@ function insertEditorNewline(el: HTMLElement) {
   caret.collapse(true);
   selection.removeAllRanges();
   selection.addRange(caret);
+}
+
+function fileNodeScale(node: Extract<CanvasNode, { type: "file" }>) {
+  const width = Math.max(node.w || PHOTO_SIZE, MIN_MEDIA);
+  return width / PHOTO_SIZE;
+}
+
+function CanvasFileNode({
+  node,
+  selected,
+  audio,
+  nodeRef,
+  onPointerDown,
+  onDoubleClick,
+  onContextMenu,
+  children,
+}: {
+  node: Extract<CanvasNode, { type: "file" }>;
+  selected: boolean;
+  audio: boolean;
+  nodeRef: (el: HTMLDivElement | null) => void;
+  onPointerDown: (event: ReactPointerEvent) => void;
+  onDoubleClick?: (event: ReactMouseEvent) => void;
+  onContextMenu: (event: ReactMouseEvent) => void;
+  children: ReactNode;
+}) {
+  const innerRef = useRef<HTMLDivElement>(null);
+  const [baseSize, setBaseSize] = useState({ w: audio ? PHOTO_SIZE : 120, h: 48 });
+  const scale = fileNodeScale(node);
+
+  useLayoutEffect(() => {
+    const el = innerRef.current;
+    if (!el) return;
+    const update = () =>
+      setBaseSize({
+        w: Math.max(1, el.offsetWidth),
+        h: Math.max(1, el.offsetHeight),
+      });
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [node.id, audio]);
+
+  return (
+    <div
+      data-node-id={node.id}
+      ref={nodeRef}
+      className={`memory-free-node is-file${audio ? " is-audio" : ""}${selected ? " is-selected" : ""}`}
+      style={{
+        left: node.x,
+        top: node.y,
+        width: baseSize.w * scale,
+        height: baseSize.h * scale,
+      }}
+      onPointerDown={onPointerDown}
+      onDoubleClick={onDoubleClick}
+      onContextMenu={onContextMenu}
+    >
+      <div
+        ref={innerRef}
+        className="memory-file-scale"
+        style={{
+          width: audio ? PHOTO_SIZE : "max-content",
+          transform: `scale(${scale})`,
+        }}
+      >
+        {children}
+      </div>
+    </div>
+  );
 }
 
 function fileKind(file: StoredFileDto) {
@@ -486,6 +570,7 @@ export function NoteCanvas({
   const ctrlHeldRef = useRef(false);
   const metaHeldRef = useRef(false);
   const hoverNodeIdRef = useRef<string | null>(null);
+  const lastScaleTargetRef = useRef<string | null>(null);
   const scaleSelectedRef = useRef<(factor: number) => void>(() => {});
   const saveCanvasTextRef = useRef<() => void>(() => {});
   const insertFolderLinkRef = useRef<() => void>(() => {});
@@ -532,8 +617,15 @@ export function NoteCanvas({
       .filter((node) => node.type === "text" && node.value.trim());
     if (bodyText.length === 0) return;
     setNodes((prev) => {
-      if (prev.some((node) => node.type === "text" && node.value.trim())) return prev;
-      const next = [...bodyText, ...prev.filter((node) => node.type === "file")];
+      const prevIds = new Set(prev.map((node) => node.id));
+      const missing = bodyText.filter((node) => !prevIds.has(node.id));
+      if (missing.length === 0) {
+        if (prev.some((node) => node.type === "text" && node.value.trim())) return prev;
+        const next = [...bodyText, ...prev.filter((node) => node.type === "file")];
+        nodesRef.current = next;
+        return next;
+      }
+      const next = [...prev, ...missing];
       nodesRef.current = next;
       return next;
     });
@@ -555,7 +647,11 @@ export function NoteCanvas({
             node.type === "text" &&
             (node.value.trim() || node.id === activeTextIdRef.current),
         );
-      const textNodes = prevText.length > 0 ? prevText : bodyText;
+      const prevTextIds = new Set(prevText.map((node) => node.id));
+      const textNodes =
+        prevText.length > 0
+          ? [...prevText, ...bodyText.filter((node) => !prevTextIds.has(node.id))]
+          : bodyText;
       const incoming = bodyNodes.filter(
         (node) => node.type === "file" && ids.includes(node.id) && !present.has(node.id),
       );
@@ -772,13 +868,52 @@ export function NoteCanvas({
       if (delta === 0) return;
       scaleSelectedRef.current(delta < 0 ? WHEEL_STEP : 1 / WHEEL_STEP);
     }
+    function onZoomKey(event: KeyboardEvent) {
+      if (disabledRef.current) return;
+      if (event.altKey) return;
+      const zoomIn =
+        event.key === "+" ||
+        event.key === "=" ||
+        event.code === "Equal" ||
+        event.code === "NumpadAdd";
+      const zoomOut =
+        event.key === "-" ||
+        event.key === "_" ||
+        event.code === "Minus" ||
+        event.code === "NumpadSubtract";
+      if (!zoomIn && !zoomOut) return;
+      const mod =
+        event.ctrlKey ||
+        event.metaKey ||
+        event.getModifierState("Control") ||
+        event.getModifierState("Meta") ||
+        ctrlHeldRef.current ||
+        metaHeldRef.current;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest("input, textarea, select")) return;
+      if (!mod && target?.closest('[contenteditable="true"]')) return;
+      if (document.querySelector("[role='dialog'], [role='alertdialog']")) return;
+      if (
+        selectedRef.current.size === 0 &&
+        !activeTextIdRef.current &&
+        !hoverNodeIdRef.current &&
+        !lastScaleTargetRef.current
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      scaleSelectedRef.current(zoomIn ? WHEEL_STEP : 1 / WHEEL_STEP);
+    }
     window.addEventListener("keydown", onKey);
     window.addEventListener("keyup", onKey);
+    window.addEventListener("keydown", onZoomKey, true);
     window.addEventListener("blur", onBlur);
     window.addEventListener("wheel", onWheel, { passive: false, capture: true });
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("keyup", onKey);
+      window.removeEventListener("keydown", onZoomKey, true);
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("wheel", onWheel, true);
     };
@@ -802,11 +937,80 @@ export function NoteCanvas({
     );
   }
 
+  function nodeScaleFactor(node: CanvasNode, factor: number) {
+    if (node.type === "text") {
+      const current = textScale(node);
+      return clamp(current * factor, MIN_TEXT_SCALE, MAX_TEXT_SCALE) / current;
+    }
+    const width = node.w || PHOTO_SIZE;
+    const height = node.h || PHOTO_SIZE;
+    const isMedia = Boolean(nodeEls.current[node.id]?.classList.contains("is-media"));
+    if (!isMedia) return clamp(width * factor, MIN_MEDIA, MAX_MEDIA) / width;
+    const minFactor = Math.max(MIN_MEDIA / width, MIN_MEDIA / height);
+    const maxFactor = Math.min(MAX_MEDIA / width, MAX_MEDIA / height);
+    return clamp(factor, minFactor, maxFactor);
+  }
+
   function scaleSelected(factor: number) {
     const ids = new Set(selectedRef.current);
     if (ids.size === 0 && activeTextIdRef.current) ids.add(activeTextIdRef.current);
     if (ids.size === 0 && hoverNodeIdRef.current) ids.add(hoverNodeIdRef.current);
+    if (ids.size === 0 && lastScaleTargetRef.current) ids.add(lastScaleTargetRef.current);
     if (ids.size === 0) return;
+    if (ids.size > 1) {
+      let applied = factor;
+      for (const node of nodesRef.current) {
+        if (!ids.has(node.id)) continue;
+        const allowed = nodeScaleFactor(node, factor);
+        applied = factor > 1 ? Math.min(applied, allowed) : Math.max(applied, allowed);
+      }
+      if (Math.abs(applied - 1) < 0.0001) return;
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const node of nodesRef.current) {
+        if (!ids.has(node.id)) continue;
+        const box = nodeBox(node.id);
+        const x = box?.x ?? node.x;
+        const y = box?.y ?? node.y;
+        const w = box?.w ?? (node.type === "file" ? node.w || PHOTO_SIZE : 1);
+        const h =
+          box?.h ?? (node.type === "file" ? node.h || PHOTO_SIZE : 24 * textScale(node));
+        minX = Math.min(minX, x);
+        minY = Math.min(minY, y);
+        maxX = Math.max(maxX, x + w);
+        maxY = Math.max(maxY, y + h);
+      }
+      const originX = (minX + maxX) / 2;
+      const originY = (minY + maxY) / 2;
+      let shiftX = 0;
+      let shiftY = 0;
+      const scaled = nodesRef.current.map((node) => {
+        if (!ids.has(node.id)) return node;
+        const x = originX + (node.x - originX) * applied;
+        const y = originY + (node.y - originY) * applied;
+        if (x < 0) shiftX = Math.max(shiftX, -x);
+        if (y < 0) shiftY = Math.max(shiftY, -y);
+        if (node.type === "text") {
+          return { ...node, x, y, s: textScale(node) * applied };
+        }
+        const width = node.w || PHOTO_SIZE;
+        const height = node.h || PHOTO_SIZE;
+        const isMedia = Boolean(nodeEls.current[node.id]?.classList.contains("is-media"));
+        if (!isMedia) return { ...node, x, y, w: width * applied };
+        return { ...node, x, y, w: width * applied, h: height * applied };
+      });
+      const next =
+        shiftX === 0 && shiftY === 0
+          ? scaled
+          : scaled.map((node) =>
+              ids.has(node.id) ? { ...node, x: node.x + shiftX, y: node.y + shiftY } : node,
+            );
+      commitNodes(next);
+      onLayoutCommitRef.current();
+      return;
+    }
     let changed = false;
     const next = nodesRef.current.map((node) => {
       if (!ids.has(node.id)) return node;
@@ -996,7 +1200,9 @@ export function NoteCanvas({
     }
     const pos = menuPos(event.clientX, event.clientY);
     textMenuPointRef.current = { x: event.clientX, y: event.clientY };
-    setMenu({ kind: "text", textId, ...pos });
+    const urlEl = (event.target as HTMLElement).closest(".memory-url-link");
+    const url = urlEl instanceof HTMLElement ? urlEl.dataset.url : undefined;
+    setMenu({ kind: "text", textId, ...pos, url });
   }
 
   function insertTextLink(id: string) {
@@ -1323,7 +1529,13 @@ export function NoteCanvas({
         return;
       }
       const node = nodesRef.current.find((item) => item.id === state.id);
-      if (node?.type === "file") onOpenFileRef.current(state.id);
+      if (node?.type === "file") {
+        const file = filesRef.current.find((item) => item.id === state.id);
+        if (file) {
+          const kind = fileKind(file);
+          if (kind === "image" || kind === "video") onOpenFileRef.current(state.id);
+        }
+      }
       return;
     }
     pendingFolderLinkRef.current = null;
@@ -1441,7 +1653,7 @@ export function NoteCanvas({
   function startDrag(node: CanvasNode, event: ReactPointerEvent) {
     if (disabled || event.button !== 0) return;
     if (dragRef.current || resizeRef.current || marqueeRef.current) return;
-    if ((event.target as HTMLElement).closest(".memory-free-fold")) return;
+    if ((event.target as HTMLElement).closest(".memory-free-fold, .memory-file-open")) return;
     pendingFolderLinkRef.current = null;
     if (multiSelectActive(event)) {
       event.stopPropagation();
@@ -1533,7 +1745,9 @@ export function NoteCanvas({
   const boardHeight = Math.max(
     640,
     ...nodes.map((node) =>
-      node.type === "file" ? node.y + node.h + 48 : node.y + 120 * textScale(node),
+      node.type === "file"
+        ? node.y + node.h + 48
+        : node.y + (nodeEls.current[node.id]?.offsetHeight ?? 120 * textScale(node)) + 48,
     ),
   );
 
@@ -1545,11 +1759,15 @@ export function NoteCanvas({
       className="memory-canvas-shell"
       onPointerMove={(event) => {
         const node = (event.target as HTMLElement | null)?.closest?.("[data-node-id]");
-        hoverNodeIdRef.current = node?.getAttribute("data-node-id") ?? null;
+        const id = node?.getAttribute("data-node-id") ?? null;
+        hoverNodeIdRef.current = id;
+        if (id) lastScaleTargetRef.current = id;
       }}
       onPointerDown={(event) => {
         const node = (event.target as HTMLElement | null)?.closest?.("[data-node-id]");
-        hoverNodeIdRef.current = node?.getAttribute("data-node-id") ?? hoverNodeIdRef.current;
+        const id = node?.getAttribute("data-node-id") ?? hoverNodeIdRef.current;
+        hoverNodeIdRef.current = id;
+        if (id) lastScaleTargetRef.current = id;
       }}
       onPointerLeave={() => {
         hoverNodeIdRef.current = null;
@@ -1670,9 +1888,16 @@ export function NoteCanvas({
                   event.currentTarget.blur();
                 }}
                 onClick={(event) => {
+                  if (activeTextId === node.id || dragMovedRef.current) return;
+                  const urlLink = (event.target as HTMLElement).closest(".memory-url-link");
+                  if (urlLink instanceof HTMLElement && urlLink.dataset.url) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    void openExternalUrl(urlLink.dataset.url);
+                    return;
+                  }
                   const link = (event.target as HTMLElement).closest(".memory-folder-link");
-                  if (!(link instanceof HTMLElement) || activeTextId === node.id) return;
-                  if (dragMovedRef.current) return;
+                  if (!(link instanceof HTMLElement)) return;
                   const title = link.dataset.folderTitle ?? pendingFolderLinkRef.current ?? "";
                   const folder = findFolderByTitle(folders, title);
                   if (!folder) return;
@@ -1717,28 +1942,27 @@ export function NoteCanvas({
         if (!file) return null;
         const kind = fileKind(file);
         if (kind !== "image" && kind !== "video") {
-          const isAudioNode = kind === "audio";
-          const isSelected = selected.has(node.id);
           return (
-            <div
+            <CanvasFileNode
               key={node.id}
-              data-node-id={node.id}
-              ref={(el) => {
+              node={node}
+              selected={selected.has(node.id)}
+              audio={kind === "audio"}
+              nodeRef={(el) => {
                 nodeEls.current[node.id] = el;
               }}
-              className={`memory-free-node is-file${isAudioNode ? " is-audio" : ""}${isSelected ? " is-selected" : ""}`}
-              style={{
-                left: node.x,
-                top: node.y,
-                width: Math.max(node.w || PHOTO_SIZE, MIN_MEDIA),
-                minWidth: MIN_MEDIA,
-                maxWidth: "none",
-              }}
               onPointerDown={(event) => startDrag(node, event)}
+              onDoubleClick={(event) => {
+                if (disabled || kind === "audio" || event.button !== 0) return;
+                if (dragMovedRef.current) return;
+                event.preventDefault();
+                event.stopPropagation();
+                onOpenFile(file.id);
+              }}
               onContextMenu={(event) => onFileContextMenu(node.id, event)}
             >
               <OtherFile file={file} onOpen={() => onOpenFile(file.id)} />
-            </div>
+            </CanvasFileNode>
           );
         }
 
@@ -1835,6 +2059,20 @@ export function NoteCanvas({
           style={{ left: menu.x, top: menu.y }}
           role="menu"
         >
+          {menu.url ? (
+            <button
+              type="button"
+              className="memory-file-menu-item"
+              role="menuitem"
+              onClick={() => {
+                const url = menu.url;
+                setMenu(null);
+                if (url) void openExternalUrl(url);
+              }}
+            >
+              {t("memory.openLink")}
+            </button>
+          ) : null}
           <button
             type="button"
             className="memory-file-menu-item"
@@ -2235,26 +2473,31 @@ function OtherFile({
   return (
     <div className="memory-note-extra">
       <div className="memory-file-card is-row">
-        <button
-          type="button"
-          className="memory-file-card-main"
-          onClick={(event) => {
-            if (isMultiSelectModifier(event)) {
-              event.preventDefault();
-              event.stopPropagation();
-              return;
-            }
-            onOpen();
-          }}
-        >
+        <div className="memory-file-card-main">
           <IconFile />
           <span className="memory-file-meta-text">
             <strong>{file.name}</strong>
             <em>
-              {formatSize(file.sizeBytes)} · {t("memory.openFile")}
+              {formatSize(file.sizeBytes)} ·{" "}
+              <button
+                type="button"
+                className="memory-file-open"
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onOpen();
+                }}
+                onDoubleClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                }}
+              >
+                {t("memory.openFile")}
+              </button>
             </em>
           </span>
-        </button>
+        </div>
       </div>
     </div>
   );

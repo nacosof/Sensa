@@ -43,10 +43,6 @@ pub fn prepare_attachment(
         attachment.data.as_bytes().to_vec()
     };
 
-    if bytes.is_empty() && kind != "folder" {
-        return Err(format!("Пустой файл: {name}"));
-    }
-
     let ext = ext_for_name_or_mime(&name, &mime, &kind);
     let rel_path = format!("{id}.{ext}");
     let sha256 = hex_sha256(&bytes);

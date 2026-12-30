@@ -9,10 +9,12 @@ import {
   listMemory,
   listMemoryFileIndex,
   listMemoryFiles,
+  openStoredFile,
   readStoredFile,
   syncMemory,
   moveMemoryFile,
   prepareChatAttachments,
+  readClipboardText,
   renameMemory,
   reorderMemory,
   setMemoryPinned,
@@ -50,6 +52,7 @@ import {
   loadCanvas,
   normalizeNoteBody,
   readCanvasClipboard,
+  TEXT_WIDTH,
   removeFileFromBody,
   removeNodesFromBody,
   sanitizeNoteBody,
@@ -66,6 +69,81 @@ const KIND_LABEL: Record<SearchHitKind, "globalSearch.folder" | "globalSearch.ta
   file: "globalSearch.file",
 };
 
+const LAST_FOLDER_KEY = "mmc.memory.lastId";
+
+function readLastFolderId() {
+  const id = localStorage.getItem(LAST_FOLDER_KEY)?.trim() ?? "";
+  return id || null;
+}
+
+function writeLastFolderId(id: string | null) {
+  if (id) localStorage.setItem(LAST_FOLDER_KEY, id);
+  else localStorage.removeItem(LAST_FOLDER_KEY);
+}
+
+function clipboardPlainText(data: DataTransfer | null) {
+  const plain = data?.getData("text/plain") ?? "";
+  if (plain.trim()) return plain;
+  const html = data?.getData("text/html") ?? "";
+  if (!html.trim()) return "";
+  return new DOMParser().parseFromString(html, "text/html").body.textContent ?? "";
+}
+
+function shouldAttachClipboardFiles(files: File[], plain: string) {
+  if (files.length === 0) return false;
+  const text = plain.trim();
+  if (!text) return true;
+  if (files.some((file) => !file.type.startsWith("image/"))) return true;
+  return /^https?:\/\/\S+$/i.test(text);
+}
+
+function nodePasteBox(node: CanvasNode) {
+  const el = document.querySelector(`[data-node-id="${CSS.escape(node.id)}"]`);
+  return {
+    x: node.x,
+    y: node.y,
+    w: el instanceof HTMLElement ? el.offsetWidth : node.w,
+    h: el instanceof HTMLElement ? el.offsetHeight : node.type === "file" ? node.h : 48,
+  };
+}
+
+function pasteTextPoint(nodes: CanvasNode[]) {
+  let y = 16;
+  for (const node of nodes) {
+    const box = nodePasteBox(node);
+    y = Math.max(y, box.y + box.h + 16);
+  }
+  return { x: 16, y };
+}
+
+function revealCanvasNode(id: string) {
+  window.requestAnimationFrame(() => {
+    window.requestAnimationFrame(() => {
+      const el = document.querySelector(`[data-node-id="${CSS.escape(id)}"]`);
+      el?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
+  });
+}
+
+function isPasteEditable(target: EventTarget | null) {
+  return target instanceof HTMLElement
+    ? Boolean(target.closest("input, textarea, [contenteditable='true']"))
+    : false;
+}
+
+async function readSystemClipboardText() {
+  try {
+    const text = await navigator.clipboard.readText();
+    if (text.trim()) return text;
+  } catch {
+    undefined;
+  }
+  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+    return readClipboardText().catch(() => "");
+  }
+  return "";
+}
+
 function fileKind(file: StoredFileDto) {
   if (file.kind === "image" || file.mime.startsWith("image/")) return "image";
   if (file.kind === "video" || file.mime.startsWith("video/")) return "video";
@@ -80,7 +158,9 @@ export function MemoryPage() {
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<MemoryItem[]>([]);
   const [fileIndex, setFileIndex] = useState<MemoryFileIndexItem[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(params.get("id"));
+  const [selectedId, setSelectedId] = useState<string | null>(
+    () => params.get("id") || readLastFolderId(),
+  );
   const [findNodeId, setFindNodeId] = useState<string | null>(null);
   const [files, setFiles] = useState<StoredFileDto[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -102,6 +182,7 @@ export function MemoryPage() {
   const addFilesRef = useRef<(list: FileList | File[] | null) => Promise<void>>(async () => {});
   const attachDroppedRef = useRef<(attachments: ChatAttachment[]) => Promise<void>>(async () => {});
   const pasteCanvasRef = useRef<(clip: CanvasClipboard) => Promise<void>>(async () => {});
+  const pasteTextRef = useRef<(text: string) => Promise<void>>(async () => {});
   const undoRef = useRef<
     {
       memoryId: string;
@@ -120,6 +201,8 @@ export function MemoryPage() {
   paramsIdRef.current = params.get("id");
   const dragDepth = useRef(0);
   const pendingDropRef = useRef<ChatAttachment[] | null>(null);
+  const pendingPasteRef = useRef<string | null>(null);
+  const pasteStampRef = useRef(0);
   const dropPointRef = useRef<DropPoint | null>(null);
   selectedIdRef.current = selectedId;
   filesReadyRef.current = filesReady;
@@ -244,6 +327,8 @@ export function MemoryPage() {
         const fromUrl = paramsIdRef.current;
         if (fromUrl && list.some((item) => item.id === fromUrl)) return fromUrl;
         if (cur && list.some((item) => item.id === cur)) return cur;
+        const stored = readLastFolderId();
+        if (stored && list.some((item) => item.id === stored)) return stored;
         return list[0]?.id ?? null;
       });
     } catch (err) {
@@ -265,6 +350,10 @@ export function MemoryPage() {
     const id = params.get("id");
     if (id) setSelectedId(id);
   }, [params]);
+
+  useEffect(() => {
+    writeLastFolderId(selectedId);
+  }, [selectedId]);
 
   useEffect(() => {
     setFindNodeId(null);
@@ -1196,11 +1285,69 @@ export function MemoryPage() {
   }
   pasteCanvasRef.current = pasteCanvasClip;
 
+  async function pastePlainText(raw: string) {
+    const memoryId = selectedIdRef.current;
+    const text = raw.replace(/\r\n/g, "\n").trim();
+    if (!memoryId || !text || attachingRef.current || mutatingRef.current) return;
+    if (!filesReadyRef.current) {
+      pendingPasteRef.current = text;
+      return;
+    }
+    attachingRef.current = true;
+    mutatingRef.current = true;
+    cancelQuietCommit();
+    markBusy(memoryId);
+    setError(null);
+    try {
+      const current = loadCanvas(sanitizeNoteBody(bodyDraftRef.current)).nodes;
+      const point = pasteTextPoint(current);
+      const pastedId = createTextNodeId();
+      const nextBody = normalizeNoteBody(
+        updateCanvasNodes("", [
+          ...current,
+          {
+            type: "text",
+            id: pastedId,
+            x: point.x,
+            y: point.y,
+            w: TEXT_WIDTH,
+            value: text,
+          },
+        ]),
+        filesRef.current.map((file) => file.id),
+      );
+      writeBodyDraft(nextBody);
+      await enqueueBodyWrite(() => updateMemoryBody(memoryId, nextBody));
+      lastSavedBodyRef.current = nextBody;
+      setItems((prev) =>
+        prev.map((item) => (item.id === memoryId ? { ...item, body: nextBody } : item)),
+      );
+      setCanvasRev((value) => value + 1);
+      bumpMemory(memoryId);
+      notifyMemoryChanged();
+      revealCanvasNode(pastedId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      attachingRef.current = false;
+      mutatingRef.current = false;
+      markBusy(null);
+    }
+  }
+  pasteTextRef.current = pastePlainText;
+
   useEffect(() => {
     if (!filesReady || !pendingDropRef.current) return;
     const pending = pendingDropRef.current;
     pendingDropRef.current = null;
     void attachDroppedRef.current(pending);
+  }, [filesReady, selectedId]);
+
+  useEffect(() => {
+    if (!filesReady || !pendingPasteRef.current) return;
+    const pending = pendingPasteRef.current;
+    pendingPasteRef.current = null;
+    void pasteTextRef.current(pending);
   }, [filesReady, selectedId]);
 
   useEffect(() => {
@@ -1313,6 +1460,7 @@ export function MemoryPage() {
         }
         event.preventDefault();
         event.stopPropagation();
+        pasteStampRef.current = Date.now();
         void pasteCanvasRef.current(clip);
         return;
       }
@@ -1324,12 +1472,44 @@ export function MemoryPage() {
         if (file) fromItems.push(file);
       }
       const list = fromFiles.length > 0 ? fromFiles : fromItems;
-      if (list.length === 0) return;
+      const plain = clipboardPlainText(event.clipboardData);
+      if (shouldAttachClipboardFiles(list, plain)) {
+        event.preventDefault();
+        pasteStampRef.current = Date.now();
+        void addFilesRef.current(list);
+        return;
+      }
+      if (isPasteEditable(target)) return;
+      if (target?.closest(".photo-lightbox, .confirm-overlay")) return;
+      if (captureOpenRef.current) return;
+      if (!plain.trim()) return;
       event.preventDefault();
-      void addFilesRef.current(list);
+      pasteStampRef.current = Date.now();
+      void pasteTextRef.current(plain);
+    }
+    function onPasteKey(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.repeat) return;
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+      if (event.code !== "KeyV") return;
+      if (isPasteEditable(event.target)) return;
+      if (captureOpenRef.current) return;
+      const stamp = Date.now();
+      window.setTimeout(() => {
+        if (pasteStampRef.current >= stamp) return;
+        void (async () => {
+          const plain = await readSystemClipboardText();
+          if (!plain.trim()) return;
+          pasteStampRef.current = Date.now();
+          await pasteTextRef.current(plain);
+        })();
+      }, 40);
     }
     window.addEventListener("paste", onWindowPaste, true);
-    return () => window.removeEventListener("paste", onWindowPaste, true);
+    window.addEventListener("keydown", onPasteKey, true);
+    return () => {
+      window.removeEventListener("paste", onWindowPaste, true);
+      window.removeEventListener("keydown", onPasteKey, true);
+    };
   }, [selectedId]);
 
   function pushBodyUndo() {
@@ -1749,7 +1929,13 @@ export function MemoryPage() {
                   }}
                   onOpenFile={(fileId) => {
                     const mediaIndex = mediaFiles.findIndex((item) => item.id === fileId);
-                    if (mediaIndex >= 0 && takeModal("lightbox")) setLightboxIndex(mediaIndex);
+                    if (mediaIndex >= 0) {
+                      if (takeModal("lightbox")) setLightboxIndex(mediaIndex);
+                      return;
+                    }
+                    void openStoredFile(fileId).catch((err) => {
+                      setError(err instanceof Error ? err.message : String(err));
+                    });
                   }}
                   onRemoveFile={(fileId) => {
                     setConfirm({ kind: "file", id: fileId });

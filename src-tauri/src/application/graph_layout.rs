@@ -1,5 +1,5 @@
 use crate::domain::graph::{GraphLinkDto, GraphNodeDto, GraphQuery, MemoryGraphDto};
-use crate::domain::memory::{folder_link_titles, primary_tag, MemoryItem};
+use crate::domain::memory::{folder_link_titles, item_tags, primary_tag, MemoryItem};
 use std::collections::{HashMap, HashSet};
 
 const KINDS: [&str; 8] = [
@@ -73,6 +73,21 @@ fn tag_allowed(tag: &str, kinds: &[String]) -> bool {
     shows_all(kinds) || kinds.iter().any(|item| item == tag)
 }
 
+fn visible_tags(item: &MemoryItem, kinds: &[String]) -> Vec<String> {
+    item_tags(item)
+        .into_iter()
+        .filter(|tag| tag_allowed(tag, kinds))
+        .collect()
+}
+
+fn item_has_tag(item: &MemoryItem, name: &str) -> bool {
+    item_tags(item).iter().any(|tag| tag == name)
+}
+
+fn item_visible(item: &MemoryItem, kinds: &[String]) -> bool {
+    !visible_tags(item, kinds).is_empty()
+}
+
 fn cluster_title(tag: &str) -> String {
     match tag {
         "note" => "Заметки".into(),
@@ -109,14 +124,12 @@ fn build_overview(items: &[MemoryItem], kinds: &[String]) -> MemoryGraphDto {
     let mut tags = Vec::<String>::new();
     let mut counts = HashMap::<String, u32>::new();
     for item in items {
-        let tag = primary_tag(item);
-        if !tag_allowed(&tag, kinds) {
-            continue;
+        for tag in visible_tags(item, kinds) {
+            if !counts.contains_key(&tag) {
+                tags.push(tag.clone());
+            }
+            *counts.entry(tag).or_insert(0) += 1;
         }
-        if !counts.contains_key(&tag) {
-            tags.push(tag.clone());
-        }
-        *counts.entry(tag).or_insert(0) += 1;
     }
 
     let mut bodies = Vec::new();
@@ -172,13 +185,10 @@ fn build_overview(items: &[MemoryItem], kinds: &[String]) -> MemoryGraphDto {
         .collect::<HashMap<_, _>>();
     let mut seen = HashSet::<(i32, i32)>::new();
     for item in items {
-        let tag = primary_tag(item);
-        if !tag_allowed(&tag, kinds) {
+        let from_tags = visible_tags(item, kinds);
+        if from_tags.is_empty() {
             continue;
         }
-        let Some(&from_i) = tag_index.get(tag.as_str()) else {
-            continue;
-        };
         for title in folder_link_titles(&item.body) {
             let Some(target) = title_to_item.get(&title.to_lowercase()) else {
                 continue;
@@ -186,22 +196,26 @@ fn build_overview(items: &[MemoryItem], kinds: &[String]) -> MemoryGraphDto {
             if target.id == item.id {
                 continue;
             }
-            let target_tag = primary_tag(target);
-            if !tag_allowed(&target_tag, kinds) {
-                continue;
+            let to_tags = visible_tags(target, kinds);
+            for from_tag in &from_tags {
+                let Some(&from_i) = tag_index.get(from_tag.as_str()) else {
+                    continue;
+                };
+                for to_tag in &to_tags {
+                    let Some(&to_i) = tag_index.get(to_tag.as_str()) else {
+                        continue;
+                    };
+                    if from_i == to_i {
+                        continue;
+                    }
+                    push_unique_link(
+                        &mut links,
+                        &mut seen,
+                        cluster_id(from_i),
+                        cluster_id(to_i),
+                    );
+                }
             }
-            let Some(&to_i) = tag_index.get(target_tag.as_str()) else {
-                continue;
-            };
-            if from_i == to_i {
-                continue;
-            }
-            push_unique_link(
-                &mut links,
-                &mut seen,
-                cluster_id(from_i),
-                cluster_id(to_i),
-            );
         }
     }
 
@@ -219,11 +233,10 @@ fn build_network(
     let selected: Vec<&MemoryItem> = items
         .iter()
         .filter(|item| {
-            let tag = primary_tag(item);
             if let Some(name) = focus {
-                tag == name
+                item_has_tag(item, name)
             } else {
-                tag_allowed(&tag, kinds)
+                item_visible(item, kinds)
             }
         })
         .take(limit)

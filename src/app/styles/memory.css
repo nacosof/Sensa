@@ -419,6 +419,18 @@
   cursor: default;
 }
 
+.memory-url-link {
+  display: inline;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
 .memory-backlinks {
   display: flex;
   flex-wrap: wrap;
@@ -513,7 +525,7 @@
   z-index: 3;
   min-width: 0;
   width: max-content;
-  max-width: none;
+  max-width: 64ch;
 }
 
 .memory-free-node.is-dragging {
@@ -573,11 +585,12 @@
   min-width: 0;
   min-height: 1.6em;
   width: auto;
-  max-width: none;
+  max-width: 64ch;
   cursor: grab;
   user-select: none;
-  white-space: pre;
-  word-break: normal;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   overflow: visible;
 }
 
@@ -733,6 +746,10 @@
   overflow: visible;
 }
 
+.memory-file-scale {
+  transform-origin: top left;
+}
+
 .memory-free-node.is-file:has(.memory-audio-volume.is-open) {
   z-index: 5;
 }
@@ -875,7 +892,8 @@
 }
 
 .memory-file-card.is-row {
-  width: 100%;
+  width: max-content;
+  max-width: none;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -886,7 +904,7 @@
 }
 
 .memory-file-card-main {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   display: flex;
   align-items: center;
@@ -896,7 +914,7 @@
   color: inherit;
   font: inherit;
   text-align: left;
-  cursor: pointer;
+  cursor: grab;
   padding: 4px 0;
 }
 
@@ -914,6 +932,7 @@
   display: grid;
   gap: 2px;
   min-width: 0;
+  width: max-content;
 }
 
 .memory-file-meta-text strong {
@@ -928,6 +947,20 @@
   font-style: normal;
   color: var(--muted);
   font-size: 12px;
+}
+
+.memory-file-open {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: color 160ms ease;
+}
+
+.memory-file-open:hover {
+  color: var(--ink);
 }
 
 .memory-audio-card {

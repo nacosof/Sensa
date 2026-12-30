@@ -5,6 +5,8 @@ use crate::state::AppState;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use chrono::Utc;
 use serde::Serialize;
+use std::fs;
+use std::path::{Path, PathBuf};
 use tauri::State;
 
 #[derive(Debug, Clone, Serialize)]
@@ -86,6 +88,86 @@ pub async fn read_stored_file(
         mime: file.mime,
         data: STANDARD.encode(bytes),
     })
+}
+
+#[tauri::command]
+pub async fn open_stored_file(
+    state: State<'_, AppState>,
+    file_id: String,
+) -> Result<(), String> {
+    if file_id.is_empty()
+        || !file_id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
+    {
+        return Err("Файл не найден.".into());
+    }
+    let file = {
+        let conn = state.db.lock().map_err(|e| e.to_string())?;
+        sqlite::get_file(&conn, &file_id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "Файл не найден.".to_string())?
+    };
+    let bytes =
+        storage::read_stored_bytes_with_remote(state.inner(), &file.rel_path, &file.remote_path)
+            .await?;
+    let dir = state
+        .current_paths()?
+        .cache_dir()
+        .join("open")
+        .join(&file.id);
+    fs::create_dir_all(&dir).map_err(|e| format!("Не удалось подготовить файл: {e}"))?;
+    let path = dir.join(open_file_name(&file.name));
+    fs::write(&path, bytes).map_err(|e| format!("Не удалось подготовить файл: {e}"))?;
+    open_local_path(&path)
+}
+
+fn open_file_name(name: &str) -> String {
+    let base = Path::new(name.trim())
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("file");
+    let cleaned: String = base
+        .chars()
+        .map(|ch| match ch {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            ch if ch.is_control() => '_',
+            ch => ch,
+        })
+        .take(180)
+        .collect();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        "file".into()
+    } else {
+        cleaned
+    }
+}
+
+fn open_local_path(path: &PathBuf) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &path.to_string_lossy()])
+            .spawn()
+            .map_err(|e| format!("Не удалось открыть файл: {e}"))?;
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(path)
+            .spawn()
+            .map_err(|e| format!("Не удалось открыть файл: {e}"))?;
+        return Ok(());
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(path)
+            .spawn()
+            .map_err(|e| format!("Не удалось открыть файл: {e}"))?;
+        Ok(())
+    }
 }
 
 #[tauri::command]
