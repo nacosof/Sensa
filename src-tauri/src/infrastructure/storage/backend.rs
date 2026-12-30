@@ -1,8 +1,11 @@
 use crate::domain::file::NewStoredFile;
+use uuid::Uuid;
 use crate::domain::memory::ChatAttachment;
 use crate::domain::storage::S3Settings;
 use crate::infrastructure::sqlite;
-use crate::infrastructure::storage::files::{prepare_attachment, remove_local_file, write_local_file};
+use crate::infrastructure::storage::files::{
+    prepare_attachment, prepare_stored_bytes, remove_local_file, write_local_file,
+};
 use crate::infrastructure::storage::s3;
 use crate::state::AppState;
 use std::fs;
@@ -82,7 +85,66 @@ pub async fn store_attachment(
     state: &AppState,
     attachment: &ChatAttachment,
 ) -> Result<NewStoredFile, String> {
-    let (mut file, bytes) = prepare_attachment(attachment)?;
+    let (file, bytes) = prepare_attachment(attachment)?;
+    store_prepared(state, file, bytes).await
+}
+
+pub async fn store_path(
+    state: &AppState,
+    path: &Path,
+    name: &str,
+    kind: &str,
+    mime: &str,
+) -> Result<NewStoredFile, String> {
+    let bytes = fs::read(path).map_err(|e| format!("Не удалось прочитать {name}: {e}"))?;
+    let (file, bytes) = prepare_stored_bytes(kind, name, mime, bytes)?;
+    store_prepared(state, file, bytes).await
+}
+
+pub async fn copy_stored_file(
+    state: &AppState,
+    source: &crate::domain::file::StoredFile,
+) -> Result<NewStoredFile, String> {
+    let config = load_s3(state)?;
+    let local = !source.rel_path.starts_with(S3_PREFIX)
+        && state.attachments_dir()?.join(&source.rel_path).exists();
+    if !local || config.enabled {
+        let bytes =
+            read_stored_bytes_with_remote(state, &source.rel_path, &source.remote_path).await?;
+        let (file, bytes) =
+            prepare_stored_bytes(&source.kind, &source.name, &source.mime, bytes)?;
+        return store_prepared(state, file, bytes).await;
+    }
+
+    let id = Uuid::new_v4().to_string();
+    let ext = Path::new(&source.rel_path)
+        .extension()
+        .and_then(|value| value.to_str())
+        .filter(|value| !value.is_empty())
+        .unwrap_or("bin");
+    let rel_path = format!("{id}.{ext}");
+    let from = state.attachments_dir()?.join(&source.rel_path);
+    let to = state.attachments_dir()?.join(&rel_path);
+    if let Some(parent) = to.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Не удалось создать папку: {e}"))?;
+    }
+    fs::copy(&from, &to).map_err(|e| format!("Не удалось скопировать файл: {e}"))?;
+    Ok(NewStoredFile {
+        id,
+        kind: source.kind.clone(),
+        name: source.name.clone(),
+        mime: source.mime.clone(),
+        size_bytes: source.size_bytes,
+        sha256: source.sha256.clone(),
+        rel_path,
+    })
+}
+
+async fn store_prepared(
+    state: &AppState,
+    mut file: NewStoredFile,
+    bytes: Vec<u8>,
+) -> Result<NewStoredFile, String> {
     let config = load_s3(state)?;
     if config.enabled {
         if !config.configured() {

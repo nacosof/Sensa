@@ -3,14 +3,26 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const MAX_ATTACHMENTS: usize = 40;
-const MAX_FILE_BYTES: u64 = 80 * 1024 * 1024;
+pub const MAX_ATTACHMENTS: usize = 40;
+pub const MAX_FILE_BYTES: u64 = 80 * 1024 * 1024;
 
 #[tauri::command]
 pub fn prepare_chat_attachments(
     paths: Vec<String>,
     limit: Option<usize>,
 ) -> Result<Vec<ChatAttachment>, String> {
+    let files = list_dropped_files(paths, limit)?;
+    let mut out = Vec::with_capacity(files.len());
+    for (path, name) in files {
+        out.push(read_file(&path, &name)?);
+    }
+    Ok(out)
+}
+
+pub fn list_dropped_files(
+    paths: Vec<String>,
+    limit: Option<usize>,
+) -> Result<Vec<(PathBuf, String)>, String> {
     if paths.is_empty() {
         return Ok(Vec::new());
     }
@@ -32,13 +44,13 @@ pub fn prepare_chat_attachments(
         let meta = fs::metadata(&path)
             .map_err(|e| format!("Не удалось прочитать {}: {e}", path.display()))?;
         if meta.is_dir() {
-            collect_dir_files(&path, &path, &mut out, cap)?;
+            collect_dir_paths(&path, &path, &mut out, cap)?;
         } else if meta.is_file() {
             let name = path
                 .file_name()
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "file".into());
-            out.push(read_file(&path, &name)?);
+            out.push((path, name));
         }
     }
 
@@ -48,10 +60,10 @@ pub fn prepare_chat_attachments(
     Ok(out)
 }
 
-fn collect_dir_files(
+fn collect_dir_paths(
     root: &Path,
     current: &Path,
-    out: &mut Vec<ChatAttachment>,
+    out: &mut Vec<(PathBuf, String)>,
     cap: usize,
 ) -> Result<(), String> {
     if out.len() >= cap {
@@ -71,7 +83,7 @@ fn collect_dir_files(
                     .map(|s| s.to_string_lossy().into_owned())
                     .unwrap_or_else(|| "file".into())
             });
-        out.push(read_file(current, &name)?);
+        out.push((current.to_path_buf(), name));
         return Ok(());
     }
     if !meta.is_dir() {
@@ -86,7 +98,7 @@ fn collect_dir_files(
         if out.len() >= cap {
             break;
         }
-        collect_dir_files(root, &entry.path(), out, cap)?;
+        collect_dir_paths(root, &entry.path(), out, cap)?;
     }
     Ok(())
 }
@@ -107,6 +119,24 @@ fn read_file(path: &Path, name: &str) -> Result<ChatAttachment, String> {
         data: STANDARD.encode(bytes),
         encoding: Some("base64".into()),
     })
+}
+
+pub fn classify_drop_path(path: &Path, name: &str) -> Result<(String, String), String> {
+    let meta = fs::metadata(path).map_err(|e| format!("Не удалось прочитать {name}: {e}"))?;
+    if meta.len() > MAX_FILE_BYTES {
+        return Err(format!(
+            "Файл слишком большой (максимум 80 МБ): {name}"
+        ));
+    }
+    let mut header = [0u8; 16];
+    let read = std::fs::File::open(path)
+        .and_then(|mut file| {
+            use std::io::Read;
+            file.read(&mut header)
+        })
+        .unwrap_or(0);
+    let (kind, mime) = classify_path(path, &header[..read]);
+    Ok((kind.into(), mime))
 }
 
 fn classify_path(path: &Path, bytes: &[u8]) -> (&'static str, String) {

@@ -27,6 +27,126 @@
   -webkit-app-region: no-drag;
 }
 
+.now-playing-modal {
+  position: fixed;
+  top: 48px;
+  right: 16px;
+  z-index: 90;
+  box-sizing: border-box;
+  width: min(280px, calc(100vw - 32px));
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.now-playing-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.now-playing-btn {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.now-playing-btn:hover {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+
+.now-playing-btn svg {
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
+}
+
+.now-playing-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0 4px;
+  font-size: 12px;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.now-playing-volume {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
+.now-playing-volume-pop {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 2;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 88px;
+  padding: 6px 0;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+}
+
+.now-playing-volume-track {
+  position: relative;
+  box-sizing: border-box;
+  width: 3px;
+  height: 76px;
+  margin: 0 auto;
+  border-radius: 999px;
+  cursor: pointer;
+  touch-action: none;
+  background: color-mix(in srgb, var(--ink) 16%, transparent);
+}
+
+.now-playing-volume-track::before {
+  content: "";
+  position: absolute;
+  inset: 0 -8px;
+}
+
+.now-playing-volume-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  border-radius: inherit;
+  background: var(--ink);
+}
+
+.now-playing-volume-thumb {
+  position: absolute;
+  left: 50%;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--ink);
+  transform: translate(-50%, 50%);
+}
+
+.app-audio-player {
+  display: none;
+}
+
 .title-bar-mac-leading {
   display: flex;
   align-items: stretch;
@@ -315,6 +435,82 @@ body.is-side-nav-resizing * {
   flex: 1;
 }
 
+.side-nav-menu {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.side-nav-memory {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  margin: 8px -8px 0;
+  overflow: hidden;
+}
+
+.side-nav.is-memory .nav-spacer {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .side-nav-menu {
+    transition: gap 360ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .side-nav-menu .nav-btn {
+    transition:
+      background-color 160ms ease,
+      color 160ms ease,
+      transform 360ms cubic-bezier(0.22, 1, 0.36, 1),
+      min-height 360ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .side-nav.is-memory .side-nav-menu {
+    gap: 1px;
+  }
+
+  .side-nav.is-memory .side-nav-menu .nav-btn {
+    min-height: 30px;
+  }
+
+  .side-nav.is-memory .side-nav-menu .nav-btn:nth-child(1) {
+    transform: translateY(0);
+  }
+
+  .side-nav.is-memory .side-nav-menu .nav-btn:nth-child(2) {
+    transform: translateY(-2px);
+  }
+
+  .side-nav.is-memory .side-nav-menu .nav-btn:nth-child(3) {
+    transform: translateY(-4px);
+  }
+
+  .side-nav.is-memory .side-nav-menu .nav-btn:nth-child(4) {
+    transform: translateY(-6px);
+  }
+
+  .side-nav.is-memory .side-nav-menu .nav-btn:nth-child(5) {
+    transform: translateY(-8px);
+  }
+
+  .side-nav-memory {
+    animation: side-nav-memory-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+@keyframes side-nav-memory-in {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .quick-open-overlay {
   position: fixed;
   inset: 36px 0 0 0;
@@ -450,9 +646,12 @@ body.is-side-nav-resizing * {
 @media (prefers-reduced-motion: reduce) {
   .side-nav,
   .side-nav-inner,
+  .side-nav-menu,
+  .side-nav-memory,
   .side-nav-resizer::after,
   .nav-btn {
     transition: none;
+    animation: none;
   }
 
   .nav-btn:hover:not(:disabled):not(.active) {

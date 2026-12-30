@@ -1,6 +1,8 @@
 export const NOTE_TEXT_SEP = "\n\n\u241F\n\n";
 export const FILE_MARK_RE = /\u241Efile:([^\u241E\n]+)\u241E/g;
 export const PHOTO_SIZE = 360;
+export const FILE_CARD_H = 48;
+export const FILE_STACK_GAP = 14;
 export const TEXT_WIDTH = 320;
 
 export type CanvasNode =
@@ -36,6 +38,37 @@ export type CanvasClipboardFile = {
   mime: string;
   kind: string;
 };
+
+export type CanvasFileMeta = {
+  id: string;
+  kind?: string;
+  mime?: string;
+};
+
+export function isCanvasMediaFile(file?: CanvasFileMeta | null) {
+  const kind = file?.kind ?? "";
+  const mime = file?.mime ?? "";
+  return (
+    kind === "image" ||
+    kind === "video" ||
+    mime.startsWith("image/") ||
+    mime.startsWith("video/")
+  );
+}
+
+export function defaultFileSize(file?: CanvasFileMeta | null) {
+  if (!file?.kind && !file?.mime) return { w: PHOTO_SIZE, h: PHOTO_SIZE };
+  if (isCanvasMediaFile(file)) return { w: PHOTO_SIZE, h: PHOTO_SIZE };
+  return { w: PHOTO_SIZE, h: FILE_CARD_H };
+}
+
+function fileMetaMap(files: CanvasFileMeta[]) {
+  return new Map(files.map((file) => [file.id, file]));
+}
+
+function normalizeFileList(files: ReadonlyArray<string | CanvasFileMeta>): CanvasFileMeta[] {
+  return files.map((file) => (typeof file === "string" ? { id: file } : file));
+}
 
 export type CanvasClipboard = {
   v: 1;
@@ -165,9 +198,14 @@ export function loadCanvas(body: string): CanvasDoc {
   return migrateToCanvas(body, legacyFileIds(body));
 }
 
-export function migrateToCanvas(body: string, fileIds: string[]): CanvasDoc {
+export function migrateToCanvas(
+  body: string,
+  files: ReadonlyArray<string | CanvasFileMeta>,
+): CanvasDoc {
+  const metas = normalizeFileList(files);
+  const fileIds = metas.map((file) => file.id);
   const existing = parseCanvas(body);
-  if (existing) return syncCanvasFiles(existing, fileIds);
+  if (existing) return syncCanvasFiles(existing, metas);
 
   const nodes: CanvasNode[] = [];
   const texts = legacyTexts(body);
@@ -177,16 +215,18 @@ export function migrateToCanvas(body: string, fileIds: string[]): CanvasDoc {
     y += 72;
   }
   const ids = fileIds.length > 0 ? [...new Set(fileIds)] : legacyFileIds(body);
+  const meta = fileMetaMap(metas);
   for (const id of ids) {
+    const size = defaultFileSize(meta.get(id));
     nodes.push({
       type: "file",
       id,
       x: 16,
       y,
-      w: PHOTO_SIZE,
-      h: PHOTO_SIZE,
+      w: size.w,
+      h: size.h,
     });
-    y += PHOTO_SIZE + 14;
+    y += size.h + FILE_STACK_GAP;
   }
   if (texts.below) {
     nodes.push({
@@ -202,7 +242,12 @@ export function migrateToCanvas(body: string, fileIds: string[]): CanvasDoc {
   return { v: 1, nodes };
 }
 
-export function syncCanvasFiles(doc: CanvasDoc, fileIds: string[]): CanvasDoc {
+export function syncCanvasFiles(
+  doc: CanvasDoc,
+  files: ReadonlyArray<string | CanvasFileMeta>,
+): CanvasDoc {
+  const metas = normalizeFileList(files);
+  const fileIds = metas.map((file) => file.id);
   const wanted = new Set(fileIds);
   const nodes = doc.nodes.filter(
     (node) => node.type === "text" || wanted.has(node.id),
@@ -212,20 +257,49 @@ export function syncCanvasFiles(doc: CanvasDoc, fileIds: string[]): CanvasDoc {
   );
   let y = 16;
   for (const node of nodes) {
-    if (node.type === "file") y = Math.max(y, node.y + node.h + 14);
+    if (node.type === "file") y = Math.max(y, node.y + node.h + FILE_STACK_GAP);
     if (node.type === "text") y = Math.max(y, node.y + 64);
   }
+  const meta = fileMetaMap(metas);
   for (const id of fileIds) {
     if (present.has(id)) continue;
+    const size = defaultFileSize(meta.get(id));
     nodes.push({
       type: "file",
       id,
       x: 16,
       y,
-      w: PHOTO_SIZE,
-      h: PHOTO_SIZE,
+      w: size.w,
+      h: size.h,
     });
-    y += PHOTO_SIZE + 14;
+    y += size.h + FILE_STACK_GAP;
+  }
+  return compactCanvasFiles({ v: 1, nodes }, metas);
+}
+
+export function compactCanvasFiles(doc: CanvasDoc, files: CanvasFileMeta[]): CanvasDoc {
+  const meta = fileMetaMap(files);
+  const nodes = doc.nodes.map((node) => ({ ...node }));
+  const compactable = nodes
+    .filter((node): node is Extract<CanvasNode, { type: "file" }> => {
+      if (node.type !== "file") return false;
+      const file = meta.get(node.id);
+      if (!file?.kind && !file?.mime) return false;
+      if (isCanvasMediaFile(file)) return false;
+      return Math.abs(node.h - PHOTO_SIZE) <= 1;
+    })
+    .sort((a, b) => a.y - b.y || a.x - b.x);
+
+  for (const target of compactable) {
+    const oldH = target.h;
+    const oldBottom = target.y + oldH;
+    const delta = oldH - FILE_CARD_H;
+    if (delta <= 0) continue;
+    target.h = FILE_CARD_H;
+    for (const node of nodes) {
+      if (node.id === target.id) continue;
+      if (node.y + 0.5 >= oldBottom) node.y -= delta;
+    }
   }
   return { v: 1, nodes };
 }
@@ -238,8 +312,12 @@ function compactNoteText(value: string) {
     .trim();
 }
 
-export function normalizeNoteBody(body: string, fileIds: string[]) {
-  const doc = migrateToCanvas(body, fileIds);
+export function normalizeNoteBody(
+  body: string,
+  files: ReadonlyArray<string | CanvasFileMeta>,
+) {
+  const metas = normalizeFileList(files);
+  const doc = compactCanvasFiles(migrateToCanvas(body, metas), metas);
   doc.nodes = doc.nodes
     .map((node) =>
       node.type === "text" ? { ...node, value: compactNoteText(node.value) } : node,
@@ -248,35 +326,75 @@ export function normalizeNoteBody(body: string, fileIds: string[]) {
   return serializeCanvas(doc);
 }
 
+function canvasNodeHeight(node: CanvasNode) {
+  const el = document.querySelector(`[data-node-id="${CSS.escape(node.id)}"]`);
+  if (el instanceof HTMLElement && el.offsetHeight > 0) return el.offsetHeight;
+  return node.type === "file" ? node.h : 64;
+}
+
+export function pasteBelowPoint(nodes: CanvasNode[]) {
+  let y = 16;
+  for (const node of nodes) {
+    y = Math.max(y, node.y + canvasNodeHeight(node) + 16);
+  }
+  return { x: 16, y };
+}
+
+export function placeNodesBelow(current: CanvasNode[], incoming: CanvasNode[]) {
+  if (incoming.length === 0) return [];
+  const point = pasteBelowPoint(current);
+  let minX = incoming[0]!.x;
+  let minY = incoming[0]!.y;
+  for (const node of incoming) {
+    minX = Math.min(minX, node.x);
+    minY = Math.min(minY, node.y);
+  }
+  return incoming.map((node) => ({
+    ...node,
+    x: node.x - minX + point.x,
+    y: node.y - minY + point.y,
+  }));
+}
+
 export function insertFilesIntoBody(
   body: string,
-  fileIds: string[],
+  files: CanvasFileMeta[],
   point: DropPoint | null,
 ) {
-  if (fileIds.length === 0) return body;
+  if (files.length === 0) return body;
   const doc = loadCanvas(body);
   const existing = new Set(
     doc.nodes.filter((node) => node.type === "file").map((node) => node.id),
   );
-  let x = point?.x ?? 16;
-  let y = point?.y ?? 16;
-  for (const node of doc.nodes) {
-    if (node.type !== "file") continue;
-    y = Math.max(y, node.y + node.h + 14);
+  if (!point) {
+    let y = pasteBelowPoint(doc.nodes).y;
+    for (const file of files) {
+      if (existing.has(file.id)) continue;
+      const size = defaultFileSize(file);
+      doc.nodes.push({
+        type: "file",
+        id: file.id,
+        x: 16,
+        y,
+        w: size.w,
+        h: size.h,
+      });
+      y += size.h + FILE_STACK_GAP;
+    }
+    return serializeCanvas(doc);
   }
-  if (point) {
-    x = Math.max(0, point.x);
-    y = Math.max(0, point.y);
-  }
-  for (const id of fileIds) {
-    if (existing.has(id)) continue;
+  let x = Math.max(0, point.x);
+  let y = Math.max(0, point.y);
+  for (const file of files) {
+    if (existing.has(file.id)) continue;
+    const size = defaultFileSize(file);
     doc.nodes.push({
       type: "file",
-      id,
+      id: file.id,
       x,
       y,
-      w: PHOTO_SIZE,
-      h: PHOTO_SIZE,
+      w: size.w,
+      h: size.h,
     });
     x += 24;
     y += 24;

@@ -1,6 +1,7 @@
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ChangeEvent,
@@ -8,7 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { openExternalUrl, readStoredFile, type StoredFileDto } from "../../shared/api/memory";
+import { openExternalUrl, type StoredFileDto } from "../../shared/api/memory";
 import { matchesAction, matchesSaveShortcut } from "../../shared/shortcuts";
 import { useT } from "../../shared/i18n/useT";
 import { IconDelete } from "../../shared/ui/IconDelete";
@@ -21,10 +22,13 @@ import {
   IconVolumeMute,
 } from "../../shared/ui/icons";
 import { canvasTextParts, findFolderByTitle, shortenUrl } from "./folderLinks";
+import { useAudioPlayer, type AudioTrack } from "./AudioPlayer";
+import { loadAudioSrc } from "./audioSrc";
 import { ensureMedia, peekMedia } from "./mediaCache";
 import {
   PHOTO_SIZE,
   addTextNode,
+  compactCanvasFiles,
   loadCanvas,
   serializeCanvas,
   syncCanvasFiles,
@@ -94,6 +98,8 @@ type MarqueeState = {
   nodeId: string | null;
   startClientX: number;
   startClientY: number;
+  lastClientX: number;
+  lastClientY: number;
   startX: number;
   startY: number;
   currX: number;
@@ -515,6 +521,7 @@ type Props = {
   folders: NoteFolderOption[];
   focusNodeId?: string | null;
   disabled?: boolean;
+  active?: boolean;
   onTextChange: (value: string) => void;
   onTextCommit: () => void;
   onLayoutCommit: () => void;
@@ -535,6 +542,7 @@ export function NoteCanvas({
   folders,
   focusNodeId,
   disabled,
+  active = true,
   onTextChange,
   onTextCommit,
   onLayoutCommit,
@@ -567,6 +575,7 @@ export function NoteCanvas({
   const dragMovedRef = useRef(false);
   const pendingFolderLinkRef = useRef<string | null>(null);
   const disabledRef = useRef(disabled);
+  const activeRef = useRef(active);
   const ctrlHeldRef = useRef(false);
   const metaHeldRef = useRef(false);
   const hoverNodeIdRef = useRef<string | null>(null);
@@ -581,6 +590,16 @@ export function NoteCanvas({
   const undoTextEditRef = useRef<() => void>(() => {});
   selectedRef.current = selected;
   disabledRef.current = disabled;
+  activeRef.current = active;
+
+  function ownsCanvasEvent(event: Event) {
+    const shell = shellRef.current;
+    const target = event.target;
+    if (target instanceof Node && shell?.contains(target)) return true;
+    if (!activeRef.current) return false;
+    if (target instanceof Element && target.closest(".memory-folder-pane")) return false;
+    return true;
+  }
   const nodesRef = useRef<CanvasNode[]>([]);
   const filesRef = useRef(files);
   const textPropRef = useRef(text);
@@ -590,12 +609,32 @@ export function NoteCanvas({
       .filter((node) => node.type !== "text" || node.value.trim()),
   );
   const idsKey = fileIdsKey(files);
+  const entryIdRef = useRef(entryId);
   nodesRef.current = nodes;
   filesRef.current = files;
   textPropRef.current = text;
   activeTextIdRef.current = activeTextId;
 
   const fileMap = new Map(files.map((file) => [file.id, file]));
+  const player = useAudioPlayer();
+  const audioPlaylist = useMemo(() => {
+    const audioFiles = files.filter((file) => fileKind(file) === "audio");
+    const byId = new Map(audioFiles.map((file) => [file.id, file]));
+    const ordered: AudioTrack[] = [];
+    const seen = new Set<string>();
+    for (const node of [...nodes].sort((a, b) => a.y - b.y || a.x - b.x)) {
+      if (node.type !== "file") continue;
+      const file = byId.get(node.id);
+      if (!file || seen.has(file.id)) continue;
+      ordered.push(file);
+      seen.add(file.id);
+    }
+    for (const file of audioFiles) {
+      if (seen.has(file.id)) continue;
+      ordered.push(file);
+    }
+    return ordered;
+  }, [files, nodes]);
   const moveTargets = folders.filter((folder) => folder.id !== entryId);
 
   const onTextCommitRef = useRef(onTextCommit);
@@ -612,6 +651,17 @@ export function NoteCanvas({
   onUndoPointRef.current = onUndoPoint;
 
   useEffect(() => {
+    if (entryIdRef.current !== entryId) {
+      entryIdRef.current = entryId;
+      const next = loadCanvas(text)
+        .nodes.map(compactTextNode)
+        .filter((node) => node.type !== "text" || node.value.trim());
+      nodesRef.current = next;
+      setNodes(next);
+      setSelected(new Set());
+      setActiveTextId(null);
+      return;
+    }
     const bodyText = loadCanvas(text)
       .nodes.map(compactTextNode)
       .filter((node) => node.type === "text" && node.value.trim());
@@ -629,7 +679,7 @@ export function NoteCanvas({
       nodesRef.current = next;
       return next;
     });
-  }, [text]);
+  }, [text, entryId]);
 
   useEffect(() => {
     if (!filesReady) return;
@@ -647,17 +697,22 @@ export function NoteCanvas({
             node.type === "text" &&
             (node.value.trim() || node.id === activeTextIdRef.current),
         );
+      const bodyTextIds = new Set(bodyText.map((node) => node.id));
       const prevTextIds = new Set(prevText.map((node) => node.id));
+      const keptText = prevText.filter((node) => bodyTextIds.has(node.id));
       const textNodes =
-        prevText.length > 0
-          ? [...prevText, ...bodyText.filter((node) => !prevTextIds.has(node.id))]
+        keptText.length > 0
+          ? [...keptText, ...bodyText.filter((node) => !prevTextIds.has(node.id))]
           : bodyText;
       const incoming = bodyNodes.filter(
         (node) => node.type === "file" && ids.includes(node.id) && !present.has(node.id),
       );
-      const synced = syncCanvasFiles(
-        { v: 1, nodes: [...textNodes, ...prev.filter((node) => node.type === "file"), ...incoming] },
-        ids,
+      const synced = compactCanvasFiles(
+        syncCanvasFiles(
+          { v: 1, nodes: [...textNodes, ...prev.filter((node) => node.type === "file"), ...incoming] },
+          files,
+        ),
+        files,
       ).nodes;
       nodesRef.current = synced;
       return synced;
@@ -670,6 +725,10 @@ export function NoteCanvas({
       return next.size === prev.size ? prev : next;
     });
   }, [filesReady, idsKey]);
+
+  useEffect(() => {
+    player.syncPlaylist(entryId, audioPlaylist, filesReady);
+  }, [audioPlaylist, entryId, filesReady, player.syncPlaylist]);
 
   useEffect(() => {
     if (!focusNodeId) return;
@@ -714,6 +773,13 @@ export function NoteCanvas({
   }, [activeTextId, nodes]);
 
   useEffect(() => {
+    if (active) return;
+    setSelected(new Set());
+    setActiveTextId(null);
+    setMenu(null);
+  }, [active]);
+
+  useEffect(() => {
     if (!menu) return;
     function onPointerDown(event: MouseEvent) {
       if (menuRef.current?.contains(event.target as Node)) return;
@@ -733,6 +799,7 @@ export function NoteCanvas({
   useEffect(() => {
     function onCopy(event: ClipboardEvent) {
       if (disabledRef.current) return;
+      if (!ownsCanvasEvent(event)) return;
       if (document.querySelector("[role='dialog'], [role='alertdialog']")) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, textarea")) return;
@@ -766,6 +833,7 @@ export function NoteCanvas({
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (!matchesSaveShortcut(event)) return;
+      if (!ownsCanvasEvent(event)) return;
       event.preventDefault();
       event.stopPropagation();
       if (disabledRef.current) return;
@@ -779,6 +847,7 @@ export function NoteCanvas({
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (!matchesAction(event, "insertLink")) return;
+      if (!ownsCanvasEvent(event)) return;
       if (!activeTextIdRef.current) return;
       if (disabledRef.current) return;
       if (document.querySelector("[role='dialog'], [role='alertdialog']")) return;
@@ -793,6 +862,7 @@ export function NoteCanvas({
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (!matchesAction(event, "undo")) return;
+      if (!ownsCanvasEvent(event)) return;
       if (!activeTextIdRef.current) return;
       if (disabledRef.current) return;
       if (document.querySelector("[role='dialog'], [role='alertdialog']")) return;
@@ -806,6 +876,7 @@ export function NoteCanvas({
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
+      if (!ownsCanvasEvent(event)) return;
       if (event.key === "Escape") {
         if (selectedRef.current.size === 0) return;
         setSelected(new Set());
@@ -833,6 +904,19 @@ export function NoteCanvas({
     }
     function onWheel(event: WheelEvent) {
       if (disabledRef.current) return;
+      const pathPreview = event.composedPath();
+      const overThis = pathPreview.some(
+        (item) => item instanceof Node && Boolean(shellRef.current?.contains(item)),
+      );
+      if (!overThis && !activeRef.current) return;
+      if (
+        !overThis &&
+        pathPreview.some(
+          (item) => item instanceof Element && item.classList.contains("memory-folder-pane"),
+        )
+      ) {
+        return;
+      }
       const zoom =
         event.ctrlKey ||
         event.metaKey ||
@@ -870,6 +954,7 @@ export function NoteCanvas({
     }
     function onZoomKey(event: KeyboardEvent) {
       if (disabledRef.current) return;
+      if (!ownsCanvasEvent(event)) return;
       if (event.altKey) return;
       const zoomIn =
         event.key === "+" ||
@@ -1388,6 +1473,7 @@ export function NoteCanvas({
     const state = marqueeRef.current;
     marqueeRef.current = null;
     stopMarqueeListeners();
+    stopAutoScroll();
     setMarqueeBox(null);
     if (!state) return;
     if (!state.moved) {
@@ -1406,6 +1492,8 @@ export function NoteCanvas({
       nodeId,
       startClientX: event.clientX,
       startClientY: event.clientY,
+      lastClientX: event.clientX,
+      lastClientY: event.clientY,
       startX: point.x,
       startY: point.y,
       currX: point.x,
@@ -1415,6 +1503,8 @@ export function NoteCanvas({
     const move = (moveEvent: PointerEvent) => {
       const state = marqueeRef.current;
       if (!state) return;
+      state.lastClientX = moveEvent.clientX;
+      state.lastClientY = moveEvent.clientY;
       const pointNow = boardPoint(moveEvent);
       state.currX = pointNow.x;
       state.currY = pointNow.y;
@@ -1428,6 +1518,7 @@ export function NoteCanvas({
       const box = marqueeFromState(state);
       setMarqueeBox(box);
       applyMarqueeSelection(box);
+      ensureAutoScroll();
     };
     const up = () => finishMarquee();
     marqueeListenersRef.current = { move, up };
@@ -1468,37 +1559,62 @@ export function NoteCanvas({
     }
   }
 
+  function edgeScrollDelta(scroller: HTMLElement, cx: number, cy: number) {
+    const rect = scroller.getBoundingClientRect();
+    const edge = 64;
+    const maxSpeed = 22;
+    let dx = 0;
+    let dy = 0;
+    if (cy > rect.bottom - edge) {
+      dy = Math.ceil(((cy - (rect.bottom - edge)) / edge) * maxSpeed);
+    } else if (cy < rect.top + edge) {
+      dy = -Math.ceil(((rect.top + edge - cy) / edge) * maxSpeed);
+    }
+    if (cx > rect.right - edge) {
+      dx = Math.ceil(((cx - (rect.right - edge)) / edge) * maxSpeed);
+    } else if (cx < rect.left + edge) {
+      dx = -Math.ceil(((rect.left + edge - cx) / edge) * maxSpeed);
+    }
+    return { dx, dy };
+  }
+
   function autoScrollFrame() {
-    const state = dragRef.current;
-    if (!state?.moved) {
-      autoScrollRafRef.current = null;
+    const drag = dragRef.current;
+    const marquee = marqueeRef.current;
+    const scroller = scrollParent();
+    if (drag?.moved) {
+      if (scroller) {
+        const { dx, dy } = edgeScrollDelta(scroller, drag.lastClientX, drag.lastClientY);
+        if (dx || dy) {
+          scroller.scrollLeft += dx;
+          scroller.scrollTop += dy;
+          applyDragVisual(drag);
+        }
+      }
+      autoScrollRafRef.current = window.requestAnimationFrame(autoScrollFrame);
       return;
     }
-    const scroller = scrollParent();
-    if (scroller) {
-      const rect = scroller.getBoundingClientRect();
-      const edge = 64;
-      const maxSpeed = 22;
-      let dx = 0;
-      let dy = 0;
-      const { lastClientX: cx, lastClientY: cy } = state;
-      if (cy > rect.bottom - edge) {
-        dy = Math.ceil(((cy - (rect.bottom - edge)) / edge) * maxSpeed);
-      } else if (cy < rect.top + edge) {
-        dy = -Math.ceil(((rect.top + edge - cy) / edge) * maxSpeed);
+    if (marquee?.moved) {
+      if (scroller) {
+        const { dx, dy } = edgeScrollDelta(scroller, marquee.lastClientX, marquee.lastClientY);
+        if (dx || dy) {
+          scroller.scrollLeft += dx;
+          scroller.scrollTop += dy;
+          const point = boardPoint({
+            clientX: marquee.lastClientX,
+            clientY: marquee.lastClientY,
+          });
+          marquee.currX = point.x;
+          marquee.currY = point.y;
+          const box = marqueeFromState(marquee);
+          setMarqueeBox(box);
+          applyMarqueeSelection(box);
+        }
       }
-      if (cx > rect.right - edge) {
-        dx = Math.ceil(((cx - (rect.right - edge)) / edge) * maxSpeed);
-      } else if (cx < rect.left + edge) {
-        dx = -Math.ceil(((rect.left + edge - cx) / edge) * maxSpeed);
-      }
-      if (dx || dy) {
-        scroller.scrollLeft += dx;
-        scroller.scrollTop += dy;
-        applyDragVisual(state);
-      }
+      autoScrollRafRef.current = window.requestAnimationFrame(autoScrollFrame);
+      return;
     }
-    autoScrollRafRef.current = window.requestAnimationFrame(autoScrollFrame);
+    autoScrollRafRef.current = null;
   }
 
   function ensureAutoScroll() {
@@ -1961,7 +2077,12 @@ export function NoteCanvas({
               }}
               onContextMenu={(event) => onFileContextMenu(node.id, event)}
             >
-              <OtherFile file={file} onOpen={() => onOpenFile(file.id)} />
+              <OtherFile
+                file={file}
+                playlist={audioPlaylist}
+                memoryId={entryId}
+                onOpen={() => onOpenFile(file.id)}
+              />
             </CanvasFileNode>
           );
         }
@@ -2237,29 +2358,39 @@ function formatAudioTime(seconds: number) {
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
-function AudioCard({ file }: { file: StoredFileDto }) {
+function AudioCard({
+  file,
+  playlist,
+  memoryId,
+}: {
+  file: StoredFileDto;
+  playlist: AudioTrack[];
+  memoryId: string;
+}) {
+  const player = useAudioPlayer();
   const audioRef = useRef<HTMLAudioElement>(null);
   const volumeWrapRef = useRef<HTMLDivElement>(null);
   const [src, setSrc] = useState<string | null>(null);
-  const [playing, setPlaying] = useState(false);
-  const [current, setCurrent] = useState(0);
-  const [duration, setDuration] = useState(0);
-  const [volume, setVolume] = useState(1);
-  const [muted, setMuted] = useState(false);
+  const [metaDuration, setMetaDuration] = useState(0);
   const [volumeOpen, setVolumeOpen] = useState(false);
-  const lastVolumeRef = useRef(1);
+  const active = player.track?.id === file.id;
+  const playing = active && player.playing;
+  const current = active ? player.current : 0;
+  const duration = active && player.duration > 0 ? player.duration : metaDuration;
+  const volume = player.volumeOf(file.id);
+  const muted = volume <= 0;
 
   useEffect(() => {
     let alive = true;
     let objectUrl: string | null = null;
-    readStoredFile(file.id)
-      .then((content) => {
-        if (!alive) return;
-        const binary = atob(content.data);
-        const bytes = new Uint8Array(binary.length);
-        for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-        objectUrl = URL.createObjectURL(new Blob([bytes], { type: content.mime }));
-        setSrc(objectUrl);
+    void loadAudioSrc(file.id, file.mime)
+      .then((loaded) => {
+        if (!alive) {
+          if (loaded.objectUrl) URL.revokeObjectURL(loaded.objectUrl);
+          return;
+        }
+        objectUrl = loaded.objectUrl;
+        setSrc(loaded.src);
       })
       .catch(() => {
         if (alive) setSrc(null);
@@ -2268,14 +2399,7 @@ function AudioCard({ file }: { file: StoredFileDto }) {
       alive = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [file.id]);
-
-  useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    audio.volume = volume;
-    audio.muted = muted;
-  }, [volume, muted, src]);
+  }, [file.id, file.mime]);
 
   useEffect(() => {
     if (!volumeOpen) return;
@@ -2297,37 +2421,20 @@ function AudioCard({ file }: { file: StoredFileDto }) {
   async function togglePlay(event: ReactMouseEvent) {
     event.preventDefault();
     event.stopPropagation();
-    const audio = audioRef.current;
-    if (!audio || !src) return;
-    if (audio.paused) {
-      try {
-        await audio.play();
-        setPlaying(true);
-      } catch {
-        setPlaying(false);
-      }
-      return;
-    }
-    audio.pause();
-    setPlaying(false);
+    await player.toggleTrack(file, playlist, memoryId);
   }
 
   function onSeek(event: ChangeEvent<HTMLInputElement>) {
-    const audio = audioRef.current;
     const next = Number(event.target.value);
-    setCurrent(next);
-    if (audio) audio.currentTime = next;
+    if (active) {
+      player.seek(next);
+      return;
+    }
+    void player.playTrack(file, playlist, memoryId, next);
   }
 
   function applyVolume(next: number) {
-    const clamped = Math.min(1, Math.max(0, next));
-    setVolume(clamped);
-    if (clamped > 0) {
-      lastVolumeRef.current = clamped;
-      setMuted(false);
-    } else {
-      setMuted(true);
-    }
+    player.setTrackVolume(file.id, next);
   }
 
   function volumeFromPointer(clientY: number, track: HTMLElement) {
@@ -2339,10 +2446,9 @@ function AudioCard({ file }: { file: StoredFileDto }) {
   function onVolumePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     event.preventDefault();
     event.stopPropagation();
-    if (!src) return;
-    const track = event.currentTarget;
-    track.setPointerCapture(event.pointerId);
-    volumeFromPointer(event.clientY, track);
+    const trackEl = event.currentTarget;
+    trackEl.setPointerCapture(event.pointerId);
+    volumeFromPointer(event.clientY, trackEl);
   }
 
   function onVolumePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
@@ -2364,26 +2470,21 @@ function AudioCard({ file }: { file: StoredFileDto }) {
 
   return (
     <div className="memory-audio-card">
-      {src ? <audio
-        ref={audioRef}
-        src={src}
-        preload="metadata"
-        onLoadedMetadata={(event) => setDuration(event.currentTarget.duration || 0)}
-        onTimeUpdate={(event) => setCurrent(event.currentTarget.currentTime || 0)}
-        onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
-        onEnded={() => {
-          setPlaying(false);
-          setCurrent(0);
-        }}
-      /> : null}
+      {src ? (
+        <audio
+          ref={audioRef}
+          src={src}
+          preload="metadata"
+          onLoadedMetadata={(event) => setMetaDuration(event.currentTarget.duration || 0)}
+        />
+      ) : null}
       <button
         type="button"
         className="memory-audio-play"
         aria-label={playing ? "Pause" : "Play"}
         disabled={!src}
         onPointerDown={stopNodeDrag}
-        onClick={togglePlay}
+        onClick={(event) => void togglePlay(event)}
       >
         {playing ? <IconPause /> : <IconPlay />}
       </button>
@@ -2448,7 +2549,6 @@ function AudioCard({ file }: { file: StoredFileDto }) {
           className="memory-audio-mute"
           aria-label="Volume"
           aria-expanded={volumeOpen}
-          disabled={!src}
           onClick={toggleVolumeOpen}
         >
           {muted || volume === 0 ? <IconVolumeMute /> : <IconVolume />}
@@ -2460,15 +2560,19 @@ function AudioCard({ file }: { file: StoredFileDto }) {
 
 function OtherFile({
   file,
+  playlist,
+  memoryId,
   onOpen,
 }: {
   file: StoredFileDto;
+  playlist: AudioTrack[];
+  memoryId: string;
   onOpen: () => void;
 }) {
   const t = useT();
   const kind = fileKind(file);
 
-  if (kind === "audio") return <AudioCard file={file} />;
+  if (kind === "audio") return <AudioCard file={file} playlist={playlist} memoryId={memoryId} />;
 
   return (
     <div className="memory-note-extra">

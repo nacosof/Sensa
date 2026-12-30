@@ -64,8 +64,40 @@ export function attachMemoryFiles(memoryId: string, attachments: ChatAttachment[
   });
 }
 
+export function attachMemoryPaths(memoryId: string, paths: string[], limit?: number) {
+  return invoke<StoredFileDto[]>("attach_memory_paths", {
+    memoryId,
+    paths,
+    limit: limit ?? null,
+  });
+}
+
+export function copyMemoryFiles(memoryId: string, fileIds: string[]) {
+  return invoke<StoredFileDto[]>("copy_memory_files", {
+    memoryId,
+    fileIds,
+  });
+}
+
 export function deleteMemoryFile(fileId: string) {
   return invoke<void>("delete_memory_file", { fileId });
+}
+
+export function deleteMemoryFiles(fileIds: string[]) {
+  return invoke<void>("delete_memory_files", { fileIds });
+}
+
+export function detachMemoryFiles(memoryId: string, fileIds: string[]) {
+  return invoke<void>("detach_memory_files", { memoryId, fileIds });
+}
+
+export function restoreMemoryFiles(memoryId: string, fileIds: string[]) {
+  return invoke<void>("restore_memory_files", { memoryId, fileIds });
+}
+
+export function purgeMemoryFiles(fileIds: string[]) {
+  if (fileIds.length === 0) return Promise.resolve();
+  return invoke<void>("purge_memory_files", { fileIds });
 }
 
 export function moveMemoryFile(fileId: string, memoryId: string) {
@@ -88,6 +120,10 @@ export function listMemoryFileIndex() {
 
 export function readStoredFile(fileId: string) {
   return invoke<{ mime: string; data: string }>("read_stored_file", { fileId });
+}
+
+export function storedFileSrc(fileId: string) {
+  return invoke<string | null>("stored_file_src", { fileId });
 }
 
 export function openStoredFile(fileId: string) {

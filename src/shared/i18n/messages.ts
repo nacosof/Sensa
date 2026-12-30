@@ -15,6 +15,10 @@ export type MessageKey =
   | "title.restore"
   | "title.maximize"
   | "title.close"
+  | "player.prev"
+  | "player.next"
+  | "player.play"
+  | "player.pause"
   | "settings.title"
   | "settings.close"
   | "settings.appearance"
@@ -322,6 +326,10 @@ const ru: Record<MessageKey, string> = {
   "title.restore": "Восстановить",
   "title.maximize": "Развернуть",
   "title.close": "Закрыть",
+  "player.prev": "Предыдущая",
+  "player.next": "Следующая",
+  "player.play": "Играть",
+  "player.pause": "Пауза",
   "settings.title": "Настройки",
   "settings.close": "Закрыть",
   "settings.appearance": "Внешний вид",
@@ -630,6 +638,10 @@ const en: Record<MessageKey, string> = {
   "title.restore": "Restore",
   "title.maximize": "Maximize",
   "title.close": "Close",
+  "player.prev": "Previous",
+  "player.next": "Next",
+  "player.play": "Play",
+  "player.pause": "Pause",
   "settings.title": "Settings",
   "settings.close": "Close",
   "settings.appearance": "Appearance",

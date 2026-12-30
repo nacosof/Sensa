@@ -219,10 +219,6 @@ export function CaptureModal() {
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
-    if (!body.trim() && attachments.length === 0) {
-      setError(t("capture.empty"));
-      return;
-    }
     setBusy(true);
     setError(null);
     setSaved(false);
@@ -270,8 +266,6 @@ export function CaptureModal() {
             onClick={closeCapture}
           />
         </div>
-
-        <p className="capture-hint">{t("capture.hint")}</p>
 
         <form
           className="capture-form"

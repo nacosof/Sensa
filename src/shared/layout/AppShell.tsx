@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { NowPlaying } from "../../features/memory/AudioPlayer";
 import { GlobalSearch } from "../../features/memory/GlobalSearch";
 import { QuickOpen } from "../../features/memory/QuickOpen";
 import { useCaptureModal } from "../../features/capture/CaptureModalContext";
@@ -47,53 +48,56 @@ export function AppShell() {
       <TitleBar navCollapsed={collapsed} onToggleNav={toggleCollapsed} />
       <div className={`app-shell${collapsed ? " is-collapsed" : ""}`}>
         <aside
-          className={`side-nav${collapsed ? " is-collapsed" : ""}`}
+          className={`side-nav${collapsed ? " is-collapsed" : ""}${onMemory ? " is-memory" : ""}`}
           style={{ width: collapsed ? 0 : width }}
           aria-label={t("nav.main")}
           aria-hidden={collapsed}
         >
           <div className="side-nav-inner">
-            <NavLink to="/" end className="nav-btn" title={t("nav.ask")} tabIndex={collapsed ? -1 : undefined}>
-              <IconSearch />
-              {showLabels && <span>{t("nav.ask")}</span>}
-            </NavLink>
-            <NavLink
-              to="/memory"
-              className="nav-btn"
-              title={t("nav.memory")}
-              tabIndex={collapsed ? -1 : undefined}
-            >
-              <IconMemory />
-              {showLabels && <span>{t("nav.memory")}</span>}
-            </NavLink>
-            <NavLink
-              to="/timeline"
-              className="nav-btn"
-              title={t("nav.timeline")}
-              tabIndex={collapsed ? -1 : undefined}
-            >
-              <IconTimeline />
-              {showLabels && <span>{t("nav.timeline")}</span>}
-            </NavLink>
-            <NavLink
-              to="/tools"
-              className="nav-btn"
-              title={t("nav.tools")}
-              tabIndex={collapsed ? -1 : undefined}
-            >
-              <IconTools />
-              {showLabels && <span>{t("nav.tools")}</span>}
-            </NavLink>
-            <button
-              type="button"
-              className="nav-btn"
-              title={t("nav.add")}
-              tabIndex={collapsed ? -1 : undefined}
-              onClick={openCapture}
-            >
-              <IconPlus />
-              {showLabels && <span>{t("nav.add")}</span>}
-            </button>
+            <div className="side-nav-menu">
+              <NavLink to="/" end className="nav-btn" title={t("nav.ask")} tabIndex={collapsed ? -1 : undefined}>
+                <IconSearch />
+                {showLabels && <span>{t("nav.ask")}</span>}
+              </NavLink>
+              <NavLink
+                to="/memory"
+                className="nav-btn"
+                title={t("nav.memory")}
+                tabIndex={collapsed ? -1 : undefined}
+              >
+                <IconMemory />
+                {showLabels && <span>{t("nav.memory")}</span>}
+              </NavLink>
+              <NavLink
+                to="/timeline"
+                className="nav-btn"
+                title={t("nav.timeline")}
+                tabIndex={collapsed ? -1 : undefined}
+              >
+                <IconTimeline />
+                {showLabels && <span>{t("nav.timeline")}</span>}
+              </NavLink>
+              <NavLink
+                to="/tools"
+                className="nav-btn"
+                title={t("nav.tools")}
+                tabIndex={collapsed ? -1 : undefined}
+              >
+                <IconTools />
+                {showLabels && <span>{t("nav.tools")}</span>}
+              </NavLink>
+              <button
+                type="button"
+                className="nav-btn"
+                title={t("nav.add")}
+                tabIndex={collapsed ? -1 : undefined}
+                onClick={openCapture}
+              >
+                <IconPlus />
+                {showLabels && <span>{t("nav.add")}</span>}
+              </button>
+            </div>
+            {onMemory ? <div id="side-nav-memory" className="side-nav-memory" /> : null}
             <div className="nav-spacer" aria-hidden="true" />
             <button
               type="button"
@@ -120,6 +124,7 @@ export function AppShell() {
           <Outlet />
         </div>
       </div>
+      <NowPlaying />
       <SettingsModal />
       <QuickOpen />
       <GlobalSearch />

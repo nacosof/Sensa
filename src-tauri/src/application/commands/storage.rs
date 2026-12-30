@@ -3,7 +3,7 @@ use crate::infrastructure::sqlite;
 use crate::infrastructure::storage::{self, StorageLocation};
 use crate::state::AppState;
 use std::path::PathBuf;
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 #[tauri::command]
 pub fn get_storage_settings(state: State<'_, AppState>) -> Result<S3Settings, String> {
@@ -108,10 +108,15 @@ pub async fn pick_storage_folder() -> Result<Option<String>, String> {
 
 #[tauri::command]
 pub fn set_storage_location(
+    app: AppHandle,
     state: State<'_, AppState>,
     path: String,
 ) -> Result<StorageLocation, String> {
-    storage::relocate(state.inner(), PathBuf::from(path.trim()))
+    let location = storage::relocate(state.inner(), PathBuf::from(path.trim()))?;
+    let _ = app
+        .asset_protocol_scope()
+        .allow_directory(PathBuf::from(&location.path), true);
+    Ok(location)
 }
 
 fn normalize(mut settings: S3Settings) -> Result<S3Settings, String> {

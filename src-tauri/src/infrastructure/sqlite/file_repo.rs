@@ -96,6 +96,80 @@ pub fn set_file_memory_id(
     Ok(())
 }
 
+pub fn file_memory_id(
+    conn: &Connection,
+    file_id: &str,
+) -> Result<Option<String>, rusqlite::Error> {
+    conn.query_row(
+        "SELECT memory_id FROM stored_files WHERE id = ?1",
+        params![file_id],
+        |row| row.get(0),
+    )
+    .optional()
+    .map(|value| value.flatten())
+}
+
+pub fn detach_file_for_undo(
+    conn: &Connection,
+    file_id: &str,
+    memory_id: &str,
+) -> Result<bool, rusqlite::Error> {
+    let changed = conn.execute(
+        "UPDATE stored_files SET memory_id = ?1, updated_at = ?2 WHERE id = ?3 AND memory_id = ?4",
+        params![
+            format!("undo:{memory_id}"),
+            Utc::now().to_rfc3339(),
+            file_id,
+            memory_id
+        ],
+    )?;
+    Ok(changed > 0)
+}
+
+pub fn restore_detached_file(
+    conn: &Connection,
+    file_id: &str,
+    memory_id: &str,
+) -> Result<bool, rusqlite::Error> {
+    let changed = conn.execute(
+        "UPDATE stored_files SET memory_id = ?1, updated_at = ?2 WHERE id = ?3 AND memory_id = ?4",
+        params![
+            memory_id,
+            Utc::now().to_rfc3339(),
+            file_id,
+            format!("undo:{memory_id}")
+        ],
+    )?;
+    Ok(changed > 0)
+}
+
+pub fn list_undo_files(
+    conn: &Connection,
+) -> Result<Vec<(String, String, String)>, rusqlite::Error> {
+    let mut stmt = conn.prepare(
+        "SELECT id, rel_path, remote_path FROM stored_files WHERE memory_id LIKE 'undo:%'",
+    )?;
+    let rows = stmt
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+pub fn list_undo_files_for_memory(
+    conn: &Connection,
+    memory_id: &str,
+) -> Result<Vec<(String, String, String)>, rusqlite::Error> {
+    let mut stmt = conn.prepare(
+        "SELECT id, rel_path, remote_path FROM stored_files WHERE memory_id = ?1",
+    )?;
+    let rows = stmt
+        .query_map(params![format!("undo:{memory_id}")], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
 pub fn list_all_files(conn: &Connection) -> Result<Vec<StoredFile>, rusqlite::Error> {
     let mut stmt = conn.prepare(
         "SELECT id, kind, name, mime, size_bytes, sha256, rel_path, remote_path, created_at, chat_id, message_id
@@ -204,7 +278,7 @@ pub fn list_memory_file_records(
     let mut stmt = conn.prepare(
         "SELECT id, kind, name, mime, size_bytes, sha256, rel_path, remote_path, created_at, chat_id, message_id, memory_id, updated_at
          FROM stored_files
-         WHERE memory_id IS NOT NULL AND trim(memory_id) != ''
+         WHERE memory_id IS NOT NULL AND trim(memory_id) != '' AND memory_id NOT LIKE 'undo:%'
          ORDER BY created_at ASC",
     )?;
     let rows = stmt

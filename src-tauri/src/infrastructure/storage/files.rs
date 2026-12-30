@@ -9,7 +9,6 @@ use uuid::Uuid;
 pub fn prepare_attachment(
     attachment: &ChatAttachment,
 ) -> Result<(NewStoredFile, Vec<u8>), String> {
-    let id = Uuid::new_v4().to_string();
     let kind = normalize_kind(attachment.kind.trim())?;
     let name = {
         let trimmed = attachment.name.trim();
@@ -43,6 +42,33 @@ pub fn prepare_attachment(
         attachment.data.as_bytes().to_vec()
     };
 
+    prepare_stored_bytes(&kind, &name, &mime, bytes)
+}
+
+pub fn prepare_stored_bytes(
+    kind: &str,
+    name: &str,
+    mime: &str,
+    bytes: Vec<u8>,
+) -> Result<(NewStoredFile, Vec<u8>), String> {
+    let id = Uuid::new_v4().to_string();
+    let kind = normalize_kind(kind.trim())?;
+    let name = {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            "file".to_string()
+        } else {
+            trimmed.chars().take(180).collect()
+        }
+    };
+    let mime = {
+        let trimmed = mime.trim();
+        if trimmed.is_empty() {
+            default_mime(&kind)
+        } else {
+            trimmed.to_string()
+        }
+    };
     let ext = ext_for_name_or_mime(&name, &mime, &kind);
     let rel_path = format!("{id}.{ext}");
     let sha256 = hex_sha256(&bytes);

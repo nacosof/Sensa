@@ -15,7 +15,8 @@ pub use chat_repo::{
 pub use connection::open;
 pub use file_repo::{
     attach_to_message, count_s3_files, delete_file, delete_files_for_chat, delete_files_for_memory,
-    get_file, insert_file, list_all_files, list_files_for_memory, list_memory_file_records,
+    detach_file_for_undo, file_memory_id, get_file, insert_file, list_all_files, list_files_for_memory,
+    list_memory_file_records, list_undo_files, list_undo_files_for_memory, restore_detached_file,
     set_file_memory_id, set_file_remote_path, update_file_rel_path, upsert_memory_file,
 };
 pub use memory_repo::{

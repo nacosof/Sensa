@@ -13,9 +13,6 @@ pub async fn capture_memory(
     input: CaptureMemoryInput,
 ) -> Result<MemoryItem, String> {
     let body = input.body.trim().to_string();
-    if body.is_empty() && input.attachments.is_empty() {
-        return Err("Добавь текст или файл.".into());
-    }
     if input.attachments.len() > 40 {
         return Err("Слишком много вложений (максимум 40).".into());
     }

@@ -4,16 +4,18 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useSearchParams } from "react-router-dom";
 import {
   attachMemoryFiles,
+  attachMemoryPaths,
+  copyMemoryFiles,
   deleteMemory,
-  deleteMemoryFile,
+  detachMemoryFiles,
+  purgeMemoryFiles,
+  restoreMemoryFiles,
   listMemory,
   listMemoryFileIndex,
   listMemoryFiles,
   openStoredFile,
-  readStoredFile,
   syncMemory,
   moveMemoryFile,
-  prepareChatAttachments,
   readClipboardText,
   renameMemory,
   reorderMemory,
@@ -31,7 +33,7 @@ import { useT } from "../../shared/i18n/useT";
 import { formatTagsInput, tagsText } from "../../shared/memoryTags";
 import { ConfirmDialog } from "../../shared/ui/ConfirmDialog";
 import { TagInput } from "../../shared/ui/TagInput";
-import { IconFolder } from "../../shared/ui/icons";
+import { IconFolder, IconPlus } from "../../shared/ui/icons";
 import {
   collectFromDataTransfer,
   collectFromFileList,
@@ -45,11 +47,13 @@ import { searchMemory, type SearchHit, type SearchHitKind } from "./searchHits";
 import { FolderFind } from "./FolderFind";
 import { textLinksToTitle } from "./folderLinks";
 import { NoteCanvas, type DropPoint } from "./NoteCanvas";
+import { SplitFolderPane, type SplitFolderPaneHandle } from "./SplitFolderPane";
 import {
   canvasPlainText,
   createTextNodeId,
   insertFilesIntoBody,
   loadCanvas,
+  placeNodesBelow,
   normalizeNoteBody,
   readCanvasClipboard,
   TEXT_WIDTH,
@@ -181,13 +185,16 @@ export function MemoryPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const addFilesRef = useRef<(list: FileList | File[] | null) => Promise<void>>(async () => {});
   const attachDroppedRef = useRef<(attachments: ChatAttachment[]) => Promise<void>>(async () => {});
+  const attachDroppedPathsRef = useRef<(paths: string[], room: number) => Promise<void>>(
+    async () => {},
+  );
   const pasteCanvasRef = useRef<(clip: CanvasClipboard) => Promise<void>>(async () => {});
   const pasteTextRef = useRef<(text: string) => Promise<void>>(async () => {});
   const undoRef = useRef<
     {
       memoryId: string;
       body: string;
-      files: { file: StoredFileDto; data: string }[];
+      files: StoredFileDto[];
     }[]
   >([]);
   const undoBusyRef = useRef(false);
@@ -201,6 +208,7 @@ export function MemoryPage() {
   paramsIdRef.current = params.get("id");
   const dragDepth = useRef(0);
   const pendingDropRef = useRef<ChatAttachment[] | null>(null);
+  const pendingDropPathsRef = useRef<{ paths: string[]; room: number } | null>(null);
   const pendingPasteRef = useRef<string | null>(null);
   const pasteStampRef = useRef(0);
   const dropPointRef = useRef<DropPoint | null>(null);
@@ -263,8 +271,8 @@ export function MemoryPage() {
   }
   const [confirm, setConfirm] = useState<
     | { kind: "folder"; id: string }
-    | { kind: "file"; id: string }
-    | { kind: "files"; ids: string[] }
+    | { kind: "file"; id: string; memoryId?: string }
+    | { kind: "files"; ids: string[]; memoryId?: string }
     | null
   >(null);
   const [folderMenu, setFolderMenu] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -275,6 +283,11 @@ export function MemoryPage() {
   } | null>(null);
   const folderMenuRef = useRef<HTMLDivElement>(null);
   const folderNavRef = useRef<HTMLElement>(null);
+  const [navHost, setNavHost] = useState<HTMLElement | null>(null);
+
+  useLayoutEffect(() => {
+    setNavHost(document.getElementById("side-nav-memory"));
+  }, []);
   const folderDragRef = useRef<{
     id: string;
     x: number;
@@ -283,6 +296,7 @@ export function MemoryPage() {
     dropping: boolean;
     pinned: boolean;
     pointerId: number;
+    grabOffsetX: number;
     grabOffsetY: number;
     height: number;
     left: number;
@@ -290,6 +304,15 @@ export function MemoryPage() {
   } | null>(null);
   const folderDragOrderRef = useRef<string[] | null>(null);
   const folderDragFxTopRef = useRef(0);
+  const folderDragPointerYRef = useRef(0);
+  const folderDragPointerXRef = useRef(0);
+  const folderDragOriginRef = useRef<string[] | null>(null);
+  const splitPreviewRef = useRef(false);
+  const splitHotRef = useRef(false);
+  const extraIdsRef = useRef<[string | null, string | null, string | null]>([null, null, null]);
+  const focusSlotRef = useRef<0 | 1 | 2 | 3>(0);
+  const dropHintRef = useRef<{ slot: number; mode: "split" | "add" | "replace" } | null>(null);
+  const extraPaneRefs = useRef<Record<string, SplitFolderPaneHandle | null>>({});
   const folderFlipTopsRef = useRef<Map<string, number> | null>(null);
   const folderReorderLockRef = useRef(false);
   const folderFlipFrameRef = useRef<number | null>(null);
@@ -298,10 +321,26 @@ export function MemoryPage() {
   const folderDropTimerRef = useRef<number | null>(null);
   const suppressFolderClickRef = useRef(false);
   const startFolderDragRef = useRef<(drag: NonNullable<typeof folderDragRef.current>) => boolean>(() => false);
-  const applyFolderDragYRef = useRef<(clientY: number) => void>(() => {});
+  const applyFolderDragYRef = useRef<(clientX: number, clientY: number) => void>(() => {});
   const endFolderDragRef = useRef<() => void>(() => {});
   const [folderDragId, setFolderDragId] = useState<string | null>(null);
   const [folderDragOrder, setFolderDragOrder] = useState<string[] | null>(null);
+  const [extraIds, setExtraIds] = useState<[string | null, string | null, string | null]>([
+    null,
+    null,
+    null,
+  ]);
+  const [splitPreview, setSplitPreview] = useState(false);
+  const [splitHot, setSplitHot] = useState(false);
+  const [focusSlot, setFocusSlot] = useState<0 | 1 | 2 | 3>(0);
+  const [dropHint, setDropHint] = useState<{ slot: number; mode: "split" | "add" | "replace" } | null>(
+    null,
+  );
+  extraIdsRef.current = extraIds;
+  splitPreviewRef.current = splitPreview;
+  splitHotRef.current = splitHot;
+  focusSlotRef.current = focusSlot;
+  dropHintRef.current = dropHint;
   const [folderDragFx, setFolderDragFx] = useState<{
     id: string;
     title: string;
@@ -359,6 +398,43 @@ export function MemoryPage() {
     setFindNodeId(null);
   }, [selectedId]);
 
+  useEffect(() => {
+    if (!extraIds.some(Boolean)) {
+      setFocusSlot(0);
+      return;
+    }
+    setExtraIds((prev) => {
+      const next: [string | null, string | null, string | null] = prev.map((id) =>
+        id && id !== selectedId && items.some((item) => item.id === id) ? id : null,
+      ) as [string | null, string | null, string | null];
+      return next[0] === prev[0] && next[1] === prev[1] && next[2] === prev[2] ? prev : next;
+    });
+  }, [items, selectedId, extraIds]);
+
+  function paneIdsNow() {
+    return [selectedId, extraIds[0], extraIds[1], extraIds[2]];
+  }
+
+  function openFolder(id: string) {
+    const slot = paneIdsNow().indexOf(id);
+    if (slot >= 0) {
+      setFocusSlot(slot as 0 | 1 | 2 | 3);
+      focusSlotRef.current = slot as 0 | 1 | 2 | 3;
+      return;
+    }
+    setExtraIds([null, null, null]);
+    setFocusSlot(0);
+    focusSlotRef.current = 0;
+    setSelectedId(id);
+  }
+
+  function openFolderSolo(id: string) {
+    setExtraIds([null, null, null]);
+    setFocusSlot(0);
+    focusSlotRef.current = 0;
+    setSelectedId(id);
+  }
+
   const openFolderRef = useRef(selectedId);
   useEffect(() => {
     const previous = openFolderRef.current;
@@ -392,15 +468,22 @@ export function MemoryPage() {
         if (cancelled) return;
         writeFiles(list);
         setFilesReady(true);
-        prefetchMedia(list.map((file) => file.id));
         const item = itemsRef.current.find((entry) => entry.id === selectedId);
         const source = item ? item.body : bodyDraftRef.current;
         const loadedBody = normalizeNoteBody(
           sanitizeNoteBody(source),
-          list.map((file) => file.id),
+          list,
         );
         lastSavedBodyRef.current = loadedBody;
         writeBodyDraft(loadedBody);
+        if (item && loadedBody !== item.body) {
+          void updateMemoryBody(selectedId, loadedBody).then((updated) => {
+            if (cancelled) return;
+            setItems((prev) =>
+              prev.map((entry) => (entry.id === updated.id ? updated : entry)),
+            );
+          });
+        }
       })
       .catch(() => {
         if (cancelled) return;
@@ -425,6 +508,9 @@ export function MemoryPage() {
   const canReorderFolders = !searching;
 
   function openSearchHit(hit: SearchHit) {
+    setExtraIds([null, null, null]);
+    setFocusSlot(0);
+    focusSlotRef.current = 0;
     setSelectedId(hit.memoryId);
     setParams(
       (prev) => {
@@ -480,14 +566,13 @@ export function MemoryPage() {
 
   useEffect(() => {
     if (!selected) return;
-    const fileIds = files.map((file) => file.id);
-    const saved = normalizeNoteBody(sanitizeNoteBody(selected.body), fileIds);
-    const draft = normalizeNoteBody(sanitizeNoteBody(bodyDraftRef.current), fileIds);
+    const saved = normalizeNoteBody(sanitizeNoteBody(selected.body), files);
+    const draft = normalizeNoteBody(sanitizeNoteBody(bodyDraftRef.current), files);
     if (saved === draft) {
       lastSavedBodyRef.current = saved;
       return;
     }
-    const lastSaved = normalizeNoteBody(sanitizeNoteBody(lastSavedBodyRef.current), fileIds);
+    const lastSaved = normalizeNoteBody(sanitizeNoteBody(lastSavedBodyRef.current), files);
     if (draft !== lastSaved) return;
     writeBodyDraft(sanitizeNoteBody(selected.body));
     lastSavedBodyRef.current = saved;
@@ -597,8 +682,10 @@ export function MemoryPage() {
       const sourceBody =
         options?.body ??
         (memoryId === selectedIdRef.current ? bodyDraftRef.current : item.body);
-      const next = normalizeNoteBody(sanitizeNoteBody(sourceBody), fileIds);
-      const current = normalizeNoteBody(sanitizeNoteBody(item.body), fileIds);
+      const bodyFiles =
+        memoryId === selectedIdRef.current ? filesRef.current : fileIds;
+      const next = normalizeNoteBody(sanitizeNoteBody(sourceBody), bodyFiles);
+      const current = normalizeNoteBody(sanitizeNoteBody(item.body), bodyFiles);
       if (next === current) {
         quietDirtyRef.current = false;
         lastSavedBodyRef.current = next;
@@ -613,7 +700,7 @@ export function MemoryPage() {
         if (memoryId === selectedIdRef.current) {
           const latest = normalizeNoteBody(
             sanitizeNoteBody(bodyDraftRef.current),
-            filesRef.current.map((file) => file.id),
+            filesRef.current,
           );
           if (latest !== next) {
             quietDirtyRef.current = true;
@@ -624,7 +711,7 @@ export function MemoryPage() {
         }
         setItems((prev) => prev.map((entry) => (entry.id === updated.id ? updated : entry)));
         if (!quiet && selectedIdRef.current === memoryId) {
-          writeBodyDraft(normalizeNoteBody(sanitizeNoteBody(updated.body), fileIds));
+          writeBodyDraft(normalizeNoteBody(sanitizeNoteBody(updated.body), bodyFiles));
         }
         if (!quiet) {
           bumpMemory(updated.id);
@@ -680,7 +767,9 @@ export function MemoryPage() {
   }, []);
 
   useEffect(() => {
+    const pending = undoRef.current.flatMap((entry) => entry.files.map((file) => file.id));
     undoRef.current = [];
+    if (pending.length > 0) void purgeMemoryFiles(pending);
   }, [selectedId]);
 
   useEffect(() => {
@@ -752,7 +841,7 @@ export function MemoryPage() {
   function clampFolderDragTop(top: number, height: number) {
     const nav = folderNavRef.current;
     if (!nav) return top;
-    const side = nav.closest(".memory-side");
+    const side = nav.closest(".memory-side") ?? nav.closest(".side-nav");
     const rect = (side ?? nav).getBoundingClientRect();
     const search = side?.querySelector(".memory-search");
     const searchBottom = search?.getBoundingClientRect().bottom ?? nav.getBoundingClientRect().top;
@@ -817,12 +906,130 @@ export function MemoryPage() {
     return { top, height: rect.height, bottom: top + rect.height };
   }
 
-  function applyFolderDragY(clientY: number) {
+  function paneIdAt(slot: number) {
+    if (slot === 0) return selectedIdRef.current;
+    return extraIdsRef.current[slot - 1] ?? null;
+  }
+
+  function openPaneCount() {
+    return [selectedIdRef.current, ...extraIdsRef.current].filter(Boolean).length;
+  }
+
+  function slotOfFolder(id: string) {
+    if (selectedIdRef.current === id) return 0;
+    const index = extraIdsRef.current.indexOf(id);
+    return index >= 0 ? index + 1 : -1;
+  }
+
+  function belowSlot(slot: number) {
+    if (slot === 0) return 2;
+    if (slot === 1) return 3;
+    return null;
+  }
+
+  function canAddBelow(slot: number) {
+    const below = belowSlot(slot);
+    if (below == null || !paneIdAt(slot) || paneIdAt(below)) return false;
+    const count = openPaneCount();
+    return count >= 2 && count < 4;
+  }
+
+  function canSplitFolder(dragId: string) {
+    const openId = selectedIdRef.current;
+    if (!openId) return false;
+    if (openPaneCount() < 2) return dragId !== openId;
+    return true;
+  }
+
+  function setDropHintState(next: { slot: number; mode: "split" | "add" | "replace" } | null) {
+    const prev = dropHintRef.current;
+    if (prev?.slot === next?.slot && prev?.mode === next?.mode) return;
+    dropHintRef.current = next;
+    setDropHint(next);
+    setSplitPreviewState(next?.mode === "split");
+    if (next?.mode !== "split") setSplitHotState(false);
+  }
+
+  function readDropHint(clientX: number, clientY: number, dragId: string) {
+    if (!canSplitFolder(dragId) || !isOverMemoryMain(clientX, clientY)) return null;
+    const hit = document.elementFromPoint(clientX, clientY);
+    const plus = hit instanceof Element ? hit.closest("[data-pane-plus]") : null;
+    if (plus) {
+      const slot = Number(plus.getAttribute("data-pane-plus"));
+      if (canAddBelow(slot)) return { slot, mode: "add" as const };
+    }
+    if (openPaneCount() < 2) return { slot: 1, mode: "split" as const };
+    const pane = hit instanceof Element ? hit.closest("[data-pane-slot]") : null;
+    if (!pane) return null;
+    const slot = Number(pane.getAttribute("data-pane-slot"));
+    return { slot, mode: "replace" as const };
+  }
+
+  function folderDropPane(clientX: number, clientY: number) {
+    return readDropHint(clientX, clientY, folderDragRef.current?.id ?? "");
+  }
+
+  function isOverMemoryMain(clientX: number, clientY: number) {
+    const main = document.querySelector(".memory-main");
+    if (!(main instanceof HTMLElement)) return false;
+    const rect = main.getBoundingClientRect();
+    return clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom;
+  }
+
+  function isOverSplitTarget(clientX: number, clientY: number) {
+    const slot = document.querySelector(".memory-split-slot");
+    if (slot instanceof HTMLElement) {
+      const rect = slot.getBoundingClientRect();
+      return clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom;
+    }
+    const main = document.querySelector(".memory-main");
+    if (!(main instanceof HTMLElement)) return false;
+    const rect = main.getBoundingClientRect();
+    return (
+      clientX >= rect.left + rect.width / 2 &&
+      clientX <= rect.right &&
+      clientY >= rect.top &&
+      clientY <= rect.bottom
+    );
+  }
+
+  function setSplitHotState(next: boolean) {
+    if (splitHotRef.current === next) return;
+    splitHotRef.current = next;
+    setSplitHot(next);
+  }
+
+  function isOverFolderNav(clientX: number, clientY: number) {
+    const nav = folderNavRef.current;
+    const side = nav?.closest(".memory-side") ?? nav?.closest(".side-nav");
+    if (!(side instanceof HTMLElement)) return false;
+    const rect = side.getBoundingClientRect();
+    return clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom;
+  }
+
+  function setSplitPreviewState(next: boolean) {
+    if (splitPreviewRef.current === next) return;
+    splitPreviewRef.current = next;
+    setSplitPreview(next);
+  }
+
+  function applyFolderDragY(clientX: number, clientY: number) {
     const drag = folderDragRef.current;
     if (!drag?.moved || drag.dropping) return;
-    const top = clampFolderDragTop(clientY - drag.grabOffsetY, drag.height);
+    folderDragPointerXRef.current = clientX;
+    folderDragPointerYRef.current = clientY;
+    const overMain = isOverMemoryMain(clientX, clientY);
+    setDropHintState(readDropHint(clientX, clientY, drag.id));
+    setSplitHotState(dropHintRef.current?.mode === "split" && isOverSplitTarget(clientX, clientY));
+    const left = clientX - drag.grabOffsetX;
+    const rawTop = clientY - drag.grabOffsetY;
+    const overNav = isOverFolderNav(clientX, clientY);
+    const top = overNav && !overMain ? clampFolderDragTop(rawTop, drag.height) : rawTop;
     folderDragFxTopRef.current = top;
-    setFolderDragFx((prev) => (prev && prev.id === drag.id ? { ...prev, top, scale: 1.04 } : prev));
+    setFolderDragFx((prev) =>
+      prev && prev.id === drag.id ? { ...prev, left, top, scale: 1.04 } : prev,
+    );
+    if (overMain || !overNav) return;
     if (folderReorderLockRef.current) return;
     const nav = folderNavRef.current;
     const order = folderDragOrderRef.current;
@@ -835,15 +1042,19 @@ export function MemoryPage() {
     const from = rendered.indexOf(drag.id);
     if (from < 0) return;
     const swapSlack = 4;
-    const dragTop = top;
+    const dragTop = rawTop;
     let to = from;
-    if (from < slots.length - 1) {
-      const next = readFolderSlotLayout(slots[from + 1]!);
-      if (dragTop > next.top + swapSlack) to = from + 1;
+    while (to < slots.length - 1) {
+      const next = readFolderSlotLayout(slots[to + 1]!);
+      if (dragTop > next.top + swapSlack) to += 1;
+      else break;
     }
-    if (to === from && from > 0) {
-      const prev = readFolderSlotLayout(slots[from - 1]!);
-      if (dragTop < prev.top - swapSlack) to = from - 1;
+    if (to === from) {
+      while (to > 0) {
+        const prev = readFolderSlotLayout(slots[to - 1]!);
+        if (dragTop < prev.top - swapSlack) to -= 1;
+        else break;
+      }
     }
     if (to === from) return;
     const nextGroup = rendered.slice();
@@ -894,12 +1105,17 @@ export function MemoryPage() {
     if (!item || !rect) return false;
     drag.moved = true;
     drag.pinned = Boolean(item.pinned);
+    drag.grabOffsetX = Math.min(Math.max(0, drag.x - rect.left), Math.max(1, rect.width - 1));
     drag.grabOffsetY = Math.min(Math.max(0, drag.y - rect.top), Math.max(1, rect.height - 1));
     drag.height = rect.height;
     drag.left = rect.left;
     drag.width = rect.width;
     const top = clampFolderDragTop(drag.y - drag.grabOffsetY, rect.height);
     folderDragFxTopRef.current = top;
+    folderDragPointerXRef.current = drag.x;
+    folderDragPointerYRef.current = drag.y;
+    folderDragOriginRef.current = currentFolderIds();
+    setDropHintState(null);
     captureFolderDrag(drag);
     setFolderDragId(drag.id);
     writeFolderDragOrder(currentFolderIds());
@@ -934,6 +1150,93 @@ export function MemoryPage() {
     drag.dropping = true;
     releaseFolderDrag(drag);
     suppressFolderClickRef.current = true;
+    const dropPane = folderDropPane(folderDragPointerXRef.current, folderDragPointerYRef.current);
+    const splitDrop = Boolean(dropPane) && canSplitFolder(drag.id);
+    if (splitDrop && dropPane) {
+      const origin = folderDragOriginRef.current;
+      folderDragRef.current = null;
+      writeFolderDragOrder(null);
+      setFolderDragId(null);
+      setFolderDragFx(null);
+      folderFlipTopsRef.current = null;
+      setDropHintState(null);
+      folderDragOriginRef.current = origin;
+      const fromSlot = slotOfFolder(drag.id);
+      if (dropPane.mode === "split") {
+        setExtraIds((prev) => [drag.id, prev[1], prev[2]]);
+        setFocusSlot(1);
+        focusSlotRef.current = 1;
+      } else if (dropPane.mode === "add") {
+        const target = belowSlot(dropPane.slot);
+        if (target != null && !paneIdAt(target)) {
+          const nextExtra: [string | null, string | null, string | null] = [...extraIdsRef.current];
+          if (fromSlot === 0) {
+            const replacement = nextExtra.find((id) => id && id !== drag.id) ?? null;
+            if (replacement) {
+              nextExtra[nextExtra.indexOf(replacement)] = null;
+              setSelectedId(replacement);
+            }
+          } else if (fromSlot > 0) {
+            nextExtra[fromSlot - 1] = null;
+          }
+          nextExtra[target - 1] = drag.id;
+          setExtraIds(nextExtra);
+          setFocusSlot(target as 0 | 1 | 2 | 3);
+          focusSlotRef.current = target as 0 | 1 | 2 | 3;
+        }
+      } else {
+        const targetId = paneIdAt(dropPane.slot);
+        const oldPrimary = selectedIdRef.current;
+        if (fromSlot >= 0 && fromSlot !== dropPane.slot) {
+          if (dropPane.slot === 0) {
+            setSelectedId(drag.id);
+            if (fromSlot > 0) {
+              setExtraIds((prev) => {
+                const next: [string | null, string | null, string | null] = [...prev];
+                next[fromSlot - 1] = oldPrimary;
+                return next;
+              });
+            }
+          } else if (fromSlot === 0 && targetId) {
+            setSelectedId(targetId);
+            setExtraIds((prev) => {
+              const next: [string | null, string | null, string | null] = [...prev];
+              next[dropPane.slot - 1] = drag.id;
+              return next;
+            });
+          } else if (fromSlot > 0) {
+            setExtraIds((prev) => {
+              const next: [string | null, string | null, string | null] = [...prev];
+              next[fromSlot - 1] = targetId;
+              next[dropPane.slot - 1] = drag.id;
+              return next;
+            });
+          }
+        } else if (dropPane.slot === 0) {
+          setSelectedId(drag.id);
+        } else {
+          setExtraIds((prev) => {
+            const next: [string | null, string | null, string | null] = [...prev];
+            next[dropPane.slot - 1] = drag.id;
+            return next;
+          });
+        }
+        setFocusSlot(dropPane.slot as 0 | 1 | 2 | 3);
+        focusSlotRef.current = dropPane.slot as 0 | 1 | 2 | 3;
+      }
+      const nav = folderNavRef.current;
+      if (nav) {
+        for (const slot of nav.querySelectorAll<HTMLElement>("[data-folder-slot]")) {
+          slot.style.transition = "";
+          slot.style.transform = "";
+        }
+      }
+      window.setTimeout(() => {
+        suppressFolderClickRef.current = false;
+      }, 0);
+      return;
+    }
+    setDropHintState(null);
     const slot = folderNavRef.current?.querySelector<HTMLElement>(
       `[data-folder-slot="${CSS.escape(drag.id)}"]`,
     );
@@ -960,7 +1263,7 @@ export function MemoryPage() {
       }
       suppressFolderClickRef.current = false;
       if (order) void persistFolderOrder(order, dragId);
-    }, 200);
+    }, 120);
   }
 
   useLayoutEffect(() => {
@@ -1007,6 +1310,13 @@ export function MemoryPage() {
     if (folderFlipPlayTimerRef.current != null) window.clearTimeout(folderFlipPlayTimerRef.current);
     if (!flipped || reduce) {
       folderReorderLockRef.current = false;
+      folderFlipFrameRef.current = window.requestAnimationFrame(() => {
+        folderFlipFrameRef.current = null;
+        const drag = folderDragRef.current;
+        if (drag?.moved && !drag.dropping) {
+          applyFolderDragYRef.current(folderDragPointerXRef.current, folderDragPointerYRef.current);
+        }
+      });
       return;
     }
     folderReorderLockRef.current = true;
@@ -1025,18 +1335,20 @@ export function MemoryPage() {
       for (const slot of slots) {
         if (!slot.style.transform) continue;
         void slot.offsetHeight;
-        slot.style.transition = "transform 0.22s cubic-bezier(0.2, 0.9, 0.2, 1)";
+        slot.style.transition = "transform 0.12s cubic-bezier(0.2, 0.9, 0.2, 1)";
         slot.style.transform = "";
       }
       folderFlipTimerRef.current = window.setTimeout(() => {
         folderFlipTimerRef.current = null;
         folderReorderLockRef.current = false;
-      }, 220);
+        const drag = folderDragRef.current;
+        if (drag?.moved && !drag.dropping) {
+          applyFolderDragYRef.current(folderDragPointerXRef.current, folderDragPointerYRef.current);
+        }
+      }, 120);
     };
-    folderFlipFrameRef.current = window.requestAnimationFrame(() => {
-      folderFlipFrameRef.current = window.requestAnimationFrame(playFlip);
-    });
-    folderFlipPlayTimerRef.current = window.setTimeout(playFlip, 32);
+    folderFlipFrameRef.current = window.requestAnimationFrame(playFlip);
+    folderFlipPlayTimerRef.current = window.setTimeout(playFlip, 16);
   }, [folderDragId, folderDragOrder]);
 
   startFolderDragRef.current = startFolderDrag;
@@ -1057,7 +1369,7 @@ export function MemoryPage() {
         }
       }
       prevent();
-      applyFolderDragYRef.current(clientY);
+      applyFolderDragYRef.current(clientX, clientY);
     }
     function onPointerMove(event: PointerEvent) {
       onDragMove(event.clientX, event.clientY, () => event.preventDefault());
@@ -1124,13 +1436,14 @@ export function MemoryPage() {
           : nextFiles
               .filter((file) => !currentFiles.some((old) => old.id === file.id))
               .map((file) => file.id);
+      const addedFiles = nextFiles.filter((file) => addedIds.includes(file.id));
       const nextBody = normalizeNoteBody(
         insertFilesIntoBody(
           sanitizeNoteBody(bodyDraftRef.current),
-          addedIds,
+          addedFiles,
           dropPointRef.current,
         ),
-        nextFiles.map((file) => file.id),
+        nextFiles,
       );
       dropPointRef.current = null;
       writeFiles(nextFiles);
@@ -1157,6 +1470,61 @@ export function MemoryPage() {
     }
   }
 
+  async function attachPathsToSelected(paths: string[], room: number) {
+    const memoryId = selectedIdRef.current;
+    if (!memoryId || attachingRef.current || mutatingRef.current || paths.length === 0) return;
+    attachingRef.current = true;
+    mutatingRef.current = true;
+    cancelQuietCommit();
+    markBusy(memoryId);
+    setError(null);
+    try {
+      const currentFiles = filesRef.current;
+      if (currentFiles.length >= 40) {
+        setError(t("ask.attachTooMany"));
+        return;
+      }
+      const attached = await attachMemoryPaths(memoryId, paths, room);
+      const nextFiles = await listMemoryFiles(memoryId);
+      const addedIds =
+        attached.length > 0
+          ? attached.map((file) => file.id)
+          : nextFiles
+              .filter((file) => !currentFiles.some((old) => old.id === file.id))
+              .map((file) => file.id);
+      const addedFiles = nextFiles.filter((file) => addedIds.includes(file.id));
+      const nextBody = normalizeNoteBody(
+        insertFilesIntoBody(
+          sanitizeNoteBody(bodyDraftRef.current),
+          addedFiles,
+          dropPointRef.current,
+        ),
+        nextFiles,
+      );
+      dropPointRef.current = null;
+      writeFiles(nextFiles);
+      setFilesReady(true);
+      writeBodyDraft(nextBody);
+      await enqueueBodyWrite(() => updateMemoryBody(memoryId, nextBody));
+      lastSavedBodyRef.current = nextBody;
+      setItems((prev) =>
+        prev.map((item) => (item.id === memoryId ? { ...item, body: nextBody } : item)),
+      );
+      bumpMemory(memoryId);
+      notifyMemoryChanged();
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : String(err);
+      if (raw === "TOO_MANY") setError(t("ask.attachTooMany"));
+      else if (raw.startsWith("IMAGE_TOO_LARGE:")) setError(t("ask.attachImageTooLarge"));
+      else if (raw.startsWith("FILE_TOO_LARGE:")) setError(t("ask.attachFileTooLarge"));
+      else setError(raw);
+    } finally {
+      attachingRef.current = false;
+      mutatingRef.current = false;
+      markBusy(null);
+    }
+  }
+
   async function receiveDropped(attachments: ChatAttachment[]) {
     if (captureOpenRef.current || attachments.length === 0) return;
     if (!selectedIdRef.current) {
@@ -1168,6 +1536,19 @@ export function MemoryPage() {
       return;
     }
     await attachToSelected(attachments);
+  }
+
+  async function receiveDroppedPaths(paths: string[], room: number) {
+    if (captureOpenRef.current || paths.length === 0) return;
+    if (!selectedIdRef.current) {
+      setError(t("memory.dropNeedFolder"));
+      return;
+    }
+    if (!filesReadyRef.current) {
+      pendingDropPathsRef.current = { paths, room };
+      return;
+    }
+    await attachPathsToSelected(paths, room);
   }
 
   async function onAddFiles(list: FileList | File[] | null) {
@@ -1190,6 +1571,7 @@ export function MemoryPage() {
 
   addFilesRef.current = onAddFiles;
   attachDroppedRef.current = receiveDropped;
+  attachDroppedPathsRef.current = receiveDroppedPaths;
 
   async function pasteCanvasClip(clip: CanvasClipboard) {
     const memoryId = selectedIdRef.current;
@@ -1208,32 +1590,13 @@ export function MemoryPage() {
         setError(t("ask.attachTooMany"));
         return;
       }
-      const fileMeta = new Map(clip.files.map((file) => [file.id, file]));
-      const attachments: ChatAttachment[] = [];
-      for (const node of fileNodes) {
-        const meta = fileMeta.get(node.id);
-        const stored = await readStoredFile(node.id);
-        const mime = stored.mime || meta?.mime || "application/octet-stream";
-        const kind = fileKind({
-          id: node.id,
-          kind: meta?.kind ?? "",
-          name: meta?.name ?? "file",
-          mime,
-          sizeBytes: 0,
-          sha256: "",
-          relPath: "",
-          createdAt: "",
-        });
-        attachments.push({
-          kind,
-          name: meta?.name ?? "file",
-          mime,
-          data: stored.data,
-          encoding: "base64",
-        });
-      }
       const saved =
-        attachments.length > 0 ? await attachMemoryFiles(memoryId, attachments) : [];
+        fileNodes.length > 0
+          ? await copyMemoryFiles(
+              memoryId,
+              fileNodes.map((node) => node.id),
+            )
+          : [];
       const nextFiles = await listMemoryFiles(memoryId);
       const idMap = new Map<string, string>();
       fileNodes.forEach((node, index) => {
@@ -1246,19 +1609,17 @@ export function MemoryPage() {
           pasted.push({
             ...node,
             id: createTextNodeId(),
-            x: node.x + 24,
-            y: node.y + 24,
           });
           continue;
         }
         const nextId = idMap.get(node.id);
         if (!nextId) continue;
-        pasted.push({ ...node, id: nextId, x: node.x + 24, y: node.y + 24 });
+        pasted.push({ ...node, id: nextId });
       }
       const current = loadCanvas(sanitizeNoteBody(bodyDraftRef.current)).nodes;
       const nextBody = normalizeNoteBody(
-        updateCanvasNodes("", [...current, ...pasted]),
-        nextFiles.map((file) => file.id),
+        updateCanvasNodes("", [...current, ...placeNodesBelow(current, pasted)]),
+        nextFiles,
       );
       writeFiles(nextFiles);
       setFilesReady(true);
@@ -1314,7 +1675,7 @@ export function MemoryPage() {
             value: text,
           },
         ]),
-        filesRef.current.map((file) => file.id),
+        filesRef.current,
       );
       writeBodyDraft(nextBody);
       await enqueueBodyWrite(() => updateMemoryBody(memoryId, nextBody));
@@ -1341,6 +1702,13 @@ export function MemoryPage() {
     const pending = pendingDropRef.current;
     pendingDropRef.current = null;
     void attachDroppedRef.current(pending);
+  }, [filesReady, selectedId]);
+
+  useEffect(() => {
+    if (!filesReady || !pendingDropPathsRef.current) return;
+    const pending = pendingDropPathsRef.current;
+    pendingDropPathsRef.current = null;
+    void attachDroppedPathsRef.current(pending.paths, pending.room);
   }, [filesReady, selectedId]);
 
   useEffect(() => {
@@ -1374,19 +1742,7 @@ export function MemoryPage() {
           setError(t("ask.attachTooMany"));
           return;
         }
-        void prepareChatAttachments(payload.paths, room)
-          .then((prepared) => {
-            if (!alive) return;
-            void attachDroppedRef.current(prepared);
-          })
-          .catch((err) => {
-            if (!alive) return;
-            const raw = err instanceof Error ? err.message : String(err);
-            if (raw === "TOO_MANY") setError(t("ask.attachTooMany"));
-            else if (raw.startsWith("IMAGE_TOO_LARGE:")) setError(t("ask.attachImageTooLarge"));
-            else if (raw.startsWith("FILE_TOO_LARGE:")) setError(t("ask.attachFileTooLarge"));
-            else setError(raw);
-          });
+        void attachDroppedPathsRef.current(payload.paths, room);
       })
       .then((fn) => {
         if (!alive) {
@@ -1445,12 +1801,26 @@ export function MemoryPage() {
 
   useEffect(() => {
     if (!selectedId) return;
+    function extraPasteId(target: EventTarget | null) {
+      if (target instanceof Element) {
+        const pane = target.closest("[data-pane-slot]");
+        if (pane) {
+          const slot = Number(pane.getAttribute("data-pane-slot"));
+          return slot > 0 ? extraIdsRef.current[slot - 1] : null;
+        }
+      }
+      const slot = focusSlotRef.current;
+      return slot > 0 ? extraIdsRef.current[slot - 1] : null;
+    }
+    function pasteToSplit(target: EventTarget | null) {
+      return Boolean(extraPasteId(target));
+    }
     function onWindowPaste(event: ClipboardEvent) {
       const target = event.target as HTMLElement | null;
       const clip = readCanvasClipboard(event.clipboardData);
       if (clip) {
         if (target?.closest("input, textarea")) return;
-        if (target?.closest("[contenteditable='true']")) {
+        if (!pasteToSplit(target) && target?.closest("[contenteditable='true']")) {
           const plain = clip.nodes
             .filter((node) => node.type === "text")
             .map((node) => (node.type === "text" ? node.value : ""))
@@ -1461,6 +1831,11 @@ export function MemoryPage() {
         event.preventDefault();
         event.stopPropagation();
         pasteStampRef.current = Date.now();
+        if (pasteToSplit(target)) {
+          const extraId = extraPasteId(target);
+          if (extraId) void extraPaneRefs.current[extraId]?.pasteClip(clip);
+          return;
+        }
         void pasteCanvasRef.current(clip);
         return;
       }
@@ -1476,15 +1851,25 @@ export function MemoryPage() {
       if (shouldAttachClipboardFiles(list, plain)) {
         event.preventDefault();
         pasteStampRef.current = Date.now();
+        if (pasteToSplit(target)) {
+          const extraId = extraPasteId(target);
+          if (extraId) void extraPaneRefs.current[extraId]?.pasteFiles(list);
+          return;
+        }
         void addFilesRef.current(list);
         return;
       }
-      if (isPasteEditable(target)) return;
+      if (!pasteToSplit(target) && isPasteEditable(target)) return;
       if (target?.closest(".photo-lightbox, .confirm-overlay")) return;
       if (captureOpenRef.current) return;
       if (!plain.trim()) return;
       event.preventDefault();
       pasteStampRef.current = Date.now();
+      if (pasteToSplit(target)) {
+        const extraId = extraPasteId(target);
+        if (extraId) void extraPaneRefs.current[extraId]?.pasteText(plain);
+        return;
+      }
       void pasteTextRef.current(plain);
     }
     function onPasteKey(event: KeyboardEvent) {
@@ -1500,6 +1885,11 @@ export function MemoryPage() {
           const plain = await readSystemClipboardText();
           if (!plain.trim()) return;
           pasteStampRef.current = Date.now();
+          if (pasteToSplit(event.target)) {
+            const extraId = extraPasteId(event.target);
+            if (extraId) await extraPaneRefs.current[extraId]?.pasteText(plain);
+            return;
+          }
           await pasteTextRef.current(plain);
         })();
       }, 40);
@@ -1512,6 +1902,14 @@ export function MemoryPage() {
     };
   }, [selectedId]);
 
+  function dropUndoOverflow() {
+    while (undoRef.current.length > 40) {
+      const dropped = undoRef.current.shift();
+      if (!dropped || dropped.files.length === 0) continue;
+      void purgeMemoryFiles(dropped.files.map((file) => file.id));
+    }
+  }
+
   function pushBodyUndo() {
     const memoryId = selectedIdRef.current;
     if (!memoryId) return;
@@ -1520,20 +1918,16 @@ export function MemoryPage() {
       body: sanitizeNoteBody(bodyDraftRef.current),
       files: [],
     });
-    if (undoRef.current.length > 40) undoRef.current.shift();
+    dropUndoOverflow();
   }
   pushBodyUndoRef.current = pushBodyUndo;
 
-  async function captureFileUndo(fileIds: string[]) {
+  function captureFileUndo(fileIds: string[]) {
     const memoryId = selectedIdRef.current;
     if (!memoryId || fileIds.length === 0) return null;
-    const files: { file: StoredFileDto; data: string }[] = [];
-    for (const fileId of fileIds) {
-      const file = filesRef.current.find((item) => item.id === fileId);
-      if (!file) continue;
-      const stored = await readStoredFile(fileId);
-      files.push({ file, data: stored.data });
-    }
+    const files = fileIds
+      .map((fileId) => filesRef.current.find((item) => item.id === fileId))
+      .filter((file): file is StoredFileDto => Boolean(file));
     return {
       memoryId,
       body: sanitizeNoteBody(bodyDraftRef.current),
@@ -1544,11 +1938,11 @@ export function MemoryPage() {
   function rememberUndo(entry: {
     memoryId: string;
     body: string;
-    files: { file: StoredFileDto; data: string }[];
+    files: StoredFileDto[];
   } | null) {
     if (!entry) return;
     undoRef.current.push(entry);
-    if (undoRef.current.length > 40) undoRef.current.shift();
+    dropUndoOverflow();
   }
 
   async function undoCanvas() {
@@ -1566,30 +1960,14 @@ export function MemoryPage() {
     markBusy(entry.memoryId);
     setError(null);
     try {
-      const attachments: ChatAttachment[] = entry.files.map(({ file, data }) => ({
-        kind: fileKind(file),
-        name: file.name,
-        mime: file.mime,
-        data,
-        encoding: "base64" as const,
-      }));
-      const saved =
-        attachments.length > 0 ? await attachMemoryFiles(entry.memoryId, attachments) : [];
+      if (entry.files.length > 0) {
+        await restoreMemoryFiles(
+          entry.memoryId,
+          entry.files.map((file) => file.id),
+        );
+      }
       const nextFiles = await listMemoryFiles(entry.memoryId);
-      const idMap = new Map<string, string>();
-      entry.files.forEach((item, index) => {
-        const nextId = saved[index]?.id;
-        if (nextId) idMap.set(item.file.id, nextId);
-      });
-      const restored = loadCanvas(entry.body).nodes.map((node) => {
-        if (node.type !== "file") return node;
-        const nextId = idMap.get(node.id);
-        return nextId ? { ...node, id: nextId } : node;
-      });
-      const nextBody = normalizeNoteBody(
-        updateCanvasNodes("", restored),
-        nextFiles.map((file) => file.id),
-      );
+      const nextBody = normalizeNoteBody(entry.body, nextFiles);
       writeFiles(nextFiles);
       setFilesReady(true);
       writeBodyDraft(nextBody);
@@ -1620,12 +1998,12 @@ export function MemoryPage() {
     markBusy(selected.id);
     setError(null);
     try {
-      const undoEntry = await captureFileUndo([fileId]);
-      await deleteMemoryFile(fileId);
+      const undoEntry = captureFileUndo([fileId]);
+      await detachMemoryFiles(selected.id, [fileId]);
       const nextFiles = await listMemoryFiles(selected.id);
       const nextBody = normalizeNoteBody(
         removeFileFromBody(sanitizeNoteBody(bodyDraftRef.current), fileId),
-        nextFiles.map((file) => file.id),
+        nextFiles,
       );
       writeFiles(nextFiles);
       setFilesReady(true);
@@ -1661,19 +2039,19 @@ export function MemoryPage() {
       );
       const undoEntry =
         fileIds.length > 0
-          ? await captureFileUndo(fileIds)
+          ? captureFileUndo(fileIds)
           : {
               memoryId: selected.id,
               body: sanitizeNoteBody(bodyDraftRef.current),
               files: [],
             };
-      for (const fileId of fileIds) {
-        await deleteMemoryFile(fileId);
+      if (fileIds.length > 0) {
+        await detachMemoryFiles(selected.id, fileIds);
       }
       const nextFiles = await listMemoryFiles(selected.id);
       const nextBody = normalizeNoteBody(
         removeNodesFromBody(sanitizeNoteBody(bodyDraftRef.current), nodeIds),
-        nextFiles.map((file) => file.id),
+        nextFiles,
       );
       writeFiles(nextFiles);
       setFilesReady(true);
@@ -1708,7 +2086,7 @@ export function MemoryPage() {
       const nextFiles = await listMemoryFiles(selected.id);
       const nextBody = normalizeNoteBody(
         removeFileFromBody(sanitizeNoteBody(bodyDraftRef.current), fileId),
-        nextFiles.map((file) => file.id),
+        nextFiles,
       );
       writeFiles(nextFiles);
       setFilesReady(true);
@@ -1731,6 +2109,86 @@ export function MemoryPage() {
     }
   }
 
+  const extraOpen = extraIds.some(Boolean);
+  const gridQuad = Boolean(extraIds[1] || extraIds[2]);
+  const paneCount = [selectedId, extraIds[0], extraIds[1], extraIds[2]].filter(Boolean).length;
+  const spanLeft = gridQuad && !extraIds[1] && Boolean(extraIds[0] && extraIds[2]);
+  const spanRight = gridQuad && Boolean(extraIds[0] && extraIds[1] && !extraIds[2]);
+
+  function showAddPlus(slot: number) {
+    if (!folderDragId || paneCount < 2 || paneCount >= 4) return false;
+    if (dropHint?.slot !== slot) return false;
+    if (slot === 0) return Boolean(selectedId) && !extraIds[1];
+    if (slot === 1) return Boolean(extraIds[0]) && !extraIds[2];
+    return false;
+  }
+
+  function focusPaneSlot(slot: 0 | 1 | 2 | 3) {
+    focusSlotRef.current = slot;
+    setFocusSlot(slot);
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement)) return;
+    const pane = active.closest("[data-pane-slot]");
+    if (pane && Number(pane.getAttribute("data-pane-slot")) !== slot) active.blur();
+  }
+
+  function renderAddPlus(slot: number) {
+    if (!showAddPlus(slot)) return null;
+    return (
+      <div
+        className={`memory-pane-add${
+          dropHint?.mode === "add" && dropHint.slot === slot ? " is-hot" : ""
+        }`}
+        data-pane-plus={slot}
+      >
+        <IconPlus />
+      </div>
+    );
+  }
+
+  function renderExtraPane(slot: 1 | 2 | 3) {
+    const id = extraIds[slot - 1];
+    const item = id ? items.find((entry) => entry.id === id) : null;
+    if (!item && slot === 1 && splitPreview) {
+      return (
+        <div className="memory-split-slot" data-pane-slot="1">
+          <div className="memory-split-plus" aria-hidden="true">
+            <IconPlus />
+          </div>
+        </div>
+      );
+    }
+    if (!item || !id) return null;
+    return (
+      <SplitFolderPane
+        key={id}
+        ref={(node) => {
+          extraPaneRefs.current[id] = node;
+        }}
+        item={item}
+        items={items}
+        active={focusSlot === slot}
+        disabled={busyId === id || confirm != null}
+        skipSelectedDelete={skipSelectedDelete}
+        slot={slot}
+        span={slot === 1 && spanRight}
+        plusSlot={showAddPlus(slot) ? slot : null}
+        plusHot={dropHint?.mode === "add" && dropHint.slot === slot}
+        onFocus={() => focusPaneSlot(slot)}
+        onBodySaved={(updated) => {
+          setItems((prev) => prev.map((entry) => (entry.id === updated.id ? updated : entry)));
+        }}
+        onError={setError}
+        onOpenFolder={openFolder}
+        onRemoveFileRequest={(fileId) => setConfirm({ kind: "file", id: fileId, memoryId: id })}
+        onRemoveFilesRequest={(ids) => {
+          setDontAskSelectedDelete(false);
+          setConfirm({ kind: "files", ids, memoryId: id });
+        }}
+      />
+    );
+  }
+
   return (
     <section
       className="memory-page"
@@ -1742,7 +2200,9 @@ export function MemoryPage() {
       }}
     >
       <div className="memory-library">
-        <aside className={`memory-side${folderDragFx ? " is-reordering" : ""}`}>
+        {navHost
+          ? createPortal(
+              <aside className={`memory-side${folderDragFx ? " is-reordering" : ""}`}>
           <input
             className="memory-search"
             type="search"
@@ -1796,9 +2256,9 @@ export function MemoryPage() {
                       {showSplit && <div className="memory-nav-split" data-folder-split="" />}
                       <button
                         type="button"
-                        className={`memory-nav-btn${item.id === selectedId ? " is-active" : ""}${
-                          dragging ? " is-dragging" : ""
-                        }`}
+                        className={`memory-nav-btn${
+                          item.id === selectedId || extraIds.includes(item.id) ? " is-active" : ""
+                        }${dragging ? " is-dragging" : ""}`}
                         data-folder-id={item.id}
                         data-pinned={item.pinned ? "1" : "0"}
                         onPointerDown={(event) => {
@@ -1817,6 +2277,7 @@ export function MemoryPage() {
                             dropping: false,
                             pinned: Boolean(item.pinned),
                             pointerId: event.pointerId,
+                            grabOffsetX: 0,
                             grabOffsetY: 0,
                             height: 0,
                             left: 0,
@@ -1828,7 +2289,7 @@ export function MemoryPage() {
                             suppressFolderClickRef.current = false;
                             return;
                           }
-                          setSelectedId(item.id);
+                          openFolderSolo(item.id);
                         }}
                         onContextMenu={(event) => onFolderContextMenu(item.id, event)}
                       >
@@ -1850,7 +2311,10 @@ export function MemoryPage() {
             )}
           </nav>
           {folderDragFx ? <div className="memory-side-drag-shield" aria-hidden /> : null}
-        </aside>
+              </aside>,
+              navHost,
+            )
+          : null}
         {folderDragFx
           ? createPortal(
               <div
@@ -1862,8 +2326,8 @@ export function MemoryPage() {
                   height: folderDragFx.height,
                   transform: `scale(${folderDragFx.scale})`,
                   transition: folderDragFx.dropping
-                    ? "top 0.2s cubic-bezier(0.2, 0.9, 0.2, 1), transform 0.2s cubic-bezier(0.2, 0.9, 0.2, 1)"
-                    : "transform 0.18s cubic-bezier(0.2, 0.9, 0.2, 1)",
+                    ? "top 0.12s cubic-bezier(0.2, 0.9, 0.2, 1), transform 0.12s cubic-bezier(0.2, 0.9, 0.2, 1)"
+                    : "transform 0.12s cubic-bezier(0.2, 0.9, 0.2, 1)",
                 }}
                 aria-hidden
               >
@@ -1875,7 +2339,11 @@ export function MemoryPage() {
           : null}
 
         <div
-          className={`memory-main${dragOver ? " is-dragover" : ""}`}
+          className={`memory-main${dragOver ? " is-dragover" : ""}${
+            splitPreview || extraOpen ? " is-split" : ""
+          }${gridQuad ? " is-quad" : ""}${splitPreview ? " is-split-preview" : ""}${
+            splitHot ? " is-split-hot" : ""
+          }`}
           aria-label={t("memory.detail")}
         >
           <input
@@ -1885,6 +2353,13 @@ export function MemoryPage() {
             hidden
             onChange={(event) => onAddFiles(event.target.files)}
           />
+          <div
+            className={`memory-folder-pane memory-pane-main${
+              focusSlot === 0 || !extraOpen ? " is-active" : ""
+            }${spanLeft ? " is-span" : ""}`}
+            data-pane-slot="0"
+            onPointerDown={() => focusPaneSlot(0)}
+          >
           <FolderFind
             enabled={Boolean(selected)}
             body={
@@ -1914,6 +2389,7 @@ export function MemoryPage() {
                   folders={items.map((item) => ({ id: item.id, title: item.title }))}
                   focusNodeId={findNodeId ?? params.get("node")}
                   disabled={busyId === selected.id || lightboxIndex != null || confirm != null}
+                  active={focusSlot === 0 || !extraOpen}
                   onTextChange={(value) => {
                     writeBodyDraft(value);
                     scheduleQuietCommit();
@@ -1952,7 +2428,7 @@ export function MemoryPage() {
                   onMoveFile={(fileId, memoryId) => {
                     void onMoveFile(fileId, memoryId);
                   }}
-                  onOpenFolder={(id) => setSelectedId(id)}
+                  onOpenFolder={(id) => openFolder(id)}
                 />
                 {backlinks.length > 0 && (
                   <div className="memory-backlinks">
@@ -1962,7 +2438,7 @@ export function MemoryPage() {
                         type="button"
                         key={item.id}
                         className="memory-backlink"
-                        onClick={() => setSelectedId(item.id)}
+                        onClick={() => openFolder(item.id)}
                       >
                         {item.title}
                       </button>
@@ -1976,6 +2452,11 @@ export function MemoryPage() {
               <p className="empty">{dragOver ? t("memory.dropNeedFolder") : t("memory.pick")}</p>
             </div>
           )}
+            {renderAddPlus(0)}
+          </div>
+          {renderExtraPane(1)}
+          {renderExtraPane(2)}
+          {renderExtraPane(3)}
         </div>
       </div>
 
@@ -2150,7 +2631,13 @@ export function MemoryPage() {
               localStorage.setItem("mmc.skipSelectedDeleteConfirm", "1");
               setSkipSelectedDelete(true);
             }
-            void onRemoveFiles(confirm.ids);
+            if (confirm.memoryId && extraIds.includes(confirm.memoryId)) {
+              void extraPaneRefs.current[confirm.memoryId]?.removeFiles(confirm.ids);
+              setConfirm(null);
+            } else void onRemoveFiles(confirm.ids);
+          } else if (confirm.memoryId && extraIds.includes(confirm.memoryId)) {
+            void extraPaneRefs.current[confirm.memoryId]?.removeFile(confirm.id);
+            setConfirm(null);
           } else void onRemoveFile(confirm.id);
         }}
       />
