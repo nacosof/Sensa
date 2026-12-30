@@ -1625,7 +1625,6 @@ export function NoteCanvas({
               style={{
                 left: node.x,
                 top: node.y,
-                maxWidth: `calc(100% - ${Math.max(0, node.x)}px - 16px)`,
               }}
               onPointerDown={(event) => startDrag(node, event)}
               onDoubleClick={(event) => {

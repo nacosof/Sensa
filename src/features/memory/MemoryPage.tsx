@@ -199,6 +199,7 @@ export function MemoryPage() {
     moved: boolean;
     dropping: boolean;
     pinned: boolean;
+    pointerId: number;
     grabOffsetY: number;
     height: number;
     left: number;
@@ -208,8 +209,14 @@ export function MemoryPage() {
   const folderDragFxTopRef = useRef(0);
   const folderFlipTopsRef = useRef<Map<string, number> | null>(null);
   const folderReorderLockRef = useRef(false);
+  const folderFlipFrameRef = useRef<number | null>(null);
+  const folderFlipTimerRef = useRef<number | null>(null);
+  const folderFlipPlayTimerRef = useRef<number | null>(null);
   const folderDropTimerRef = useRef<number | null>(null);
   const suppressFolderClickRef = useRef(false);
+  const startFolderDragRef = useRef<(drag: NonNullable<typeof folderDragRef.current>) => boolean>(() => false);
+  const applyFolderDragYRef = useRef<(clientY: number) => void>(() => {});
+  const endFolderDragRef = useRef<() => void>(() => {});
   const [folderDragId, setFolderDragId] = useState<string | null>(null);
   const [folderDragOrder, setFolderDragOrder] = useState<string[] | null>(null);
   const [folderDragFx, setFolderDragFx] = useState<{
@@ -656,12 +663,23 @@ export function MemoryPage() {
   function clampFolderDragTop(top: number, height: number) {
     const nav = folderNavRef.current;
     if (!nav) return top;
-    const rect = nav.getBoundingClientRect();
-    const pad = 4;
-    const minTop = rect.top + pad;
-    const maxTop = rect.bottom - height - pad;
+    const side = nav.closest(".memory-side");
+    const rect = (side ?? nav).getBoundingClientRect();
+    const search = side?.querySelector(".memory-search");
+    const searchBottom = search?.getBoundingClientRect().bottom ?? nav.getBoundingClientRect().top;
+    const minTop = Math.max(rect.top + 8, searchBottom - 10);
+    const maxTop = rect.bottom - height - 8;
     if (maxTop < minTop) return minTop;
-    return Math.min(Math.max(top, minTop), maxTop);
+    const zone = 32;
+    if (top < minTop + zone) {
+      const dist = minTop + zone - top;
+      return minTop + zone - zone * (1 - Math.exp(-dist / zone));
+    }
+    if (top > maxTop - zone) {
+      const dist = top - (maxTop - zone);
+      return maxTop - zone + zone * (1 - Math.exp(-dist / zone));
+    }
+    return top;
   }
 
   function currentFolderIds() {
@@ -727,16 +745,16 @@ export function MemoryPage() {
     const rendered = slots.flatMap((slot) => (slot.dataset.folderSlot ? [slot.dataset.folderSlot] : []));
     const from = rendered.indexOf(drag.id);
     if (from < 0) return;
-    const probeY = top + drag.height / 2;
-    const hold = 8;
+    const swapSlack = 4;
+    const dragTop = top;
     let to = from;
     if (from < slots.length - 1) {
       const next = readFolderSlotLayout(slots[from + 1]!);
-      if (probeY > next.top + next.height / 2 + hold) to = from + 1;
+      if (dragTop > next.top + swapSlack) to = from + 1;
     }
     if (to === from && from > 0) {
       const prev = readFolderSlotLayout(slots[from - 1]!);
-      if (probeY < prev.top + prev.height / 2 - hold) to = from - 1;
+      if (dragTop < prev.top - swapSlack) to = from - 1;
     }
     if (to === from) return;
     const nextGroup = rendered.slice();
@@ -751,6 +769,30 @@ export function MemoryPage() {
       : nextGroup;
     folderReorderLockRef.current = true;
     writeFolderDragOrder([...pinned, ...rest]);
+  }
+
+  function folderDragCaptureTarget(id: string) {
+    return (
+      folderNavRef.current?.querySelector<HTMLElement>(`[data-folder-id="${CSS.escape(id)}"]`) ??
+      folderNavRef.current
+    );
+  }
+
+  function captureFolderDrag(drag: NonNullable<typeof folderDragRef.current>) {
+    try {
+      folderDragCaptureTarget(drag.id)?.setPointerCapture(drag.pointerId);
+    } catch {
+      return;
+    }
+  }
+
+  function releaseFolderDrag(drag: NonNullable<typeof folderDragRef.current>) {
+    const target = folderDragCaptureTarget(drag.id);
+    try {
+      if (target?.hasPointerCapture(drag.pointerId)) target.releasePointerCapture(drag.pointerId);
+    } catch {
+      return;
+    }
   }
 
   function startFolderDrag(drag: NonNullable<typeof folderDragRef.current>) {
@@ -769,6 +811,7 @@ export function MemoryPage() {
     drag.width = rect.width;
     const top = clampFolderDragTop(drag.y - drag.grabOffsetY, rect.height);
     folderDragFxTopRef.current = top;
+    captureFolderDrag(drag);
     setFolderDragId(drag.id);
     writeFolderDragOrder(currentFolderIds());
     setFolderDragFx({
@@ -794,11 +837,13 @@ export function MemoryPage() {
     const drag = folderDragRef.current;
     if (!drag) return;
     if (!drag.moved) {
+      releaseFolderDrag(drag);
       folderDragRef.current = null;
       return;
     }
     if (drag.dropping) return;
     drag.dropping = true;
+    releaseFolderDrag(drag);
     suppressFolderClickRef.current = true;
     const slot = folderNavRef.current?.querySelector<HTMLElement>(
       `[data-folder-slot="${CSS.escape(drag.id)}"]`,
@@ -817,16 +862,29 @@ export function MemoryPage() {
       setFolderDragId(null);
       setFolderDragFx(null);
       folderFlipTopsRef.current = null;
+      const nav = folderNavRef.current;
+      if (nav) {
+        for (const slot of nav.querySelectorAll<HTMLElement>("[data-folder-slot]")) {
+          slot.style.transition = "";
+          slot.style.transform = "";
+        }
+      }
       suppressFolderClickRef.current = false;
       if (order) void persistFolderOrder(order, dragId);
     }, 200);
   }
 
   useLayoutEffect(() => {
-    folderReorderLockRef.current = false;
     const nav = folderNavRef.current;
     if (!nav || !folderDragId) {
       folderFlipTopsRef.current = null;
+      folderReorderLockRef.current = false;
+      if (nav) {
+        for (const slot of nav.querySelectorAll<HTMLElement>("[data-folder-slot]")) {
+          slot.style.transition = "";
+          slot.style.transform = "";
+        }
+      }
       return;
     }
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -839,6 +897,7 @@ export function MemoryPage() {
       slot.style.transform = "none";
       nextTops.set(id, slot.getBoundingClientRect().top);
     }
+    let flipped = false;
     for (const slot of slots) {
       const id = slot.dataset.folderSlot;
       if (!id) continue;
@@ -848,48 +907,98 @@ export function MemoryPage() {
         slot.style.transform = "";
         continue;
       }
+      flipped = true;
       slot.style.transition = "none";
       slot.style.transform = `translateY(${prev - top}px)`;
+      void slot.offsetHeight;
     }
     folderFlipTopsRef.current = nextTops;
-    if (reduce) return;
-    const frame = window.requestAnimationFrame(() => {
+    if (folderFlipFrameRef.current != null) window.cancelAnimationFrame(folderFlipFrameRef.current);
+    if (folderFlipTimerRef.current != null) window.clearTimeout(folderFlipTimerRef.current);
+    if (folderFlipPlayTimerRef.current != null) window.clearTimeout(folderFlipPlayTimerRef.current);
+    if (!flipped || reduce) {
+      folderReorderLockRef.current = false;
+      return;
+    }
+    folderReorderLockRef.current = true;
+    let played = false;
+    const playFlip = () => {
+      if (played) return;
+      played = true;
+      if (folderFlipFrameRef.current != null) {
+        window.cancelAnimationFrame(folderFlipFrameRef.current);
+        folderFlipFrameRef.current = null;
+      }
+      if (folderFlipPlayTimerRef.current != null) {
+        window.clearTimeout(folderFlipPlayTimerRef.current);
+        folderFlipPlayTimerRef.current = null;
+      }
       for (const slot of slots) {
         if (!slot.style.transform) continue;
+        void slot.offsetHeight;
         slot.style.transition = "transform 0.22s cubic-bezier(0.2, 0.9, 0.2, 1)";
         slot.style.transform = "";
       }
+      folderFlipTimerRef.current = window.setTimeout(() => {
+        folderFlipTimerRef.current = null;
+        folderReorderLockRef.current = false;
+      }, 220);
+    };
+    folderFlipFrameRef.current = window.requestAnimationFrame(() => {
+      folderFlipFrameRef.current = window.requestAnimationFrame(playFlip);
     });
-    return () => window.cancelAnimationFrame(frame);
+    folderFlipPlayTimerRef.current = window.setTimeout(playFlip, 32);
   }, [folderDragId, folderDragOrder]);
 
+  startFolderDragRef.current = startFolderDrag;
+  applyFolderDragYRef.current = applyFolderDragY;
+  endFolderDragRef.current = endFolderDrag;
+
   useEffect(() => {
-    function onPointerMove(event: PointerEvent) {
+    function onDragMove(clientX: number, clientY: number, prevent: () => void) {
       const drag = folderDragRef.current;
       if (!drag || drag.dropping) return;
       if (!drag.moved) {
-        const dx = event.clientX - drag.x;
-        const dy = event.clientY - drag.y;
+        const dx = clientX - drag.x;
+        const dy = clientY - drag.y;
         if (dx * dx + dy * dy < 16) return;
-        if (!startFolderDrag(drag)) {
+        if (!startFolderDragRef.current(drag)) {
           folderDragRef.current = null;
           return;
         }
       }
-      event.preventDefault();
-      applyFolderDragY(event.clientY);
+      prevent();
+      applyFolderDragYRef.current(clientY);
+    }
+    function onPointerMove(event: PointerEvent) {
+      onDragMove(event.clientX, event.clientY, () => event.preventDefault());
+    }
+    function onMouseMove(event: MouseEvent) {
+      if (!folderDragRef.current?.moved) return;
+      onDragMove(event.clientX, event.clientY, () => event.preventDefault());
     }
     function onPointerUp() {
-      endFolderDrag();
+      endFolderDragRef.current();
     }
-    window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerup", onPointerUp);
-    window.addEventListener("pointercancel", onPointerUp);
+    function onPointerCancel() {
+      if (folderDragRef.current?.moved) return;
+      endFolderDragRef.current();
+    }
+    window.addEventListener("pointermove", onPointerMove, true);
+    window.addEventListener("pointerup", onPointerUp, true);
+    window.addEventListener("pointercancel", onPointerCancel, true);
+    window.addEventListener("mousemove", onMouseMove, true);
+    window.addEventListener("mouseup", onPointerUp, true);
     return () => {
-      window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerup", onPointerUp);
-      window.removeEventListener("pointercancel", onPointerUp);
+      window.removeEventListener("pointermove", onPointerMove, true);
+      window.removeEventListener("pointerup", onPointerUp, true);
+      window.removeEventListener("pointercancel", onPointerCancel, true);
+      window.removeEventListener("mousemove", onMouseMove, true);
+      window.removeEventListener("mouseup", onPointerUp, true);
       if (folderDropTimerRef.current != null) window.clearTimeout(folderDropTimerRef.current);
+      if (folderFlipTimerRef.current != null) window.clearTimeout(folderFlipTimerRef.current);
+      if (folderFlipPlayTimerRef.current != null) window.clearTimeout(folderFlipPlayTimerRef.current);
+      if (folderFlipFrameRef.current != null) window.cancelAnimationFrame(folderFlipFrameRef.current);
     };
   }, []);
 
@@ -1453,11 +1562,14 @@ export function MemoryPage() {
       }}
     >
       <div className="memory-library">
-        <aside className="memory-side">
+        <aside className={`memory-side${folderDragFx ? " is-reordering" : ""}`}>
           <input
             className="memory-search"
             type="search"
             value={query}
+            disabled={Boolean(folderDragFx)}
+            readOnly={Boolean(folderDragFx)}
+            tabIndex={folderDragFx ? -1 : undefined}
             onChange={(event) => setQuery(event.target.value)}
             placeholder={t("globalSearch.placeholder")}
           />
@@ -1502,47 +1614,54 @@ export function MemoryPage() {
                       data-pinned={item.pinned ? "1" : "0"}
                     >
                       {showSplit && <div className="memory-nav-split" data-folder-split="" />}
+                      <button
+                        type="button"
+                        className={`memory-nav-btn${item.id === selectedId ? " is-active" : ""}${
+                          dragging ? " is-dragging" : ""
+                        }`}
+                        data-folder-id={item.id}
+                        data-pinned={item.pinned ? "1" : "0"}
+                        onPointerDown={(event) => {
+                          if (!canReorderFolders || event.button !== 0 || folderDragRef.current?.dropping)
+                            return;
+                          try {
+                            event.currentTarget.setPointerCapture(event.pointerId);
+                          } catch {
+                            folderNavRef.current?.setPointerCapture(event.pointerId);
+                          }
+                          folderDragRef.current = {
+                            id: item.id,
+                            x: event.clientX,
+                            y: event.clientY,
+                            moved: false,
+                            dropping: false,
+                            pinned: Boolean(item.pinned),
+                            pointerId: event.pointerId,
+                            grabOffsetY: 0,
+                            height: 0,
+                            left: 0,
+                            width: 0,
+                          };
+                        }}
+                        onClick={() => {
+                          if (suppressFolderClickRef.current) {
+                            suppressFolderClickRef.current = false;
+                            return;
+                          }
+                          setSelectedId(item.id);
+                        }}
+                        onContextMenu={(event) => onFolderContextMenu(item.id, event)}
+                      >
+                        <IconFolder />
+                        <span>{item.title}</span>
+                      </button>
                       {dragging ? (
                         <div
                           className="memory-nav-ghost"
                           style={{ height: folderDragFx.height }}
                           aria-hidden
                         />
-                      ) : (
-                        <button
-                          type="button"
-                          className={`memory-nav-btn${item.id === selectedId ? " is-active" : ""}`}
-                          data-folder-id={item.id}
-                          data-pinned={item.pinned ? "1" : "0"}
-                          onPointerDown={(event) => {
-                            if (!canReorderFolders || event.button !== 0 || folderDragRef.current?.dropping)
-                              return;
-                            folderDragRef.current = {
-                              id: item.id,
-                              x: event.clientX,
-                              y: event.clientY,
-                              moved: false,
-                              dropping: false,
-                              pinned: Boolean(item.pinned),
-                              grabOffsetY: 0,
-                              height: 0,
-                              left: 0,
-                              width: 0,
-                            };
-                          }}
-                          onClick={() => {
-                            if (suppressFolderClickRef.current) {
-                              suppressFolderClickRef.current = false;
-                              return;
-                            }
-                            setSelectedId(item.id);
-                          }}
-                          onContextMenu={(event) => onFolderContextMenu(item.id, event)}
-                        >
-                          <IconFolder />
-                          <span>{item.title}</span>
-                        </button>
-                      )}
+                      ) : null}
                     </div>
                   );
                 })}
@@ -1550,6 +1669,7 @@ export function MemoryPage() {
               <p className="empty">{searching ? t("memory.searchEmpty") : t("memory.empty")}</p>
             )}
           </nav>
+          {folderDragFx ? <div className="memory-side-drag-shield" aria-hidden /> : null}
         </aside>
         {folderDragFx
           ? createPortal(
