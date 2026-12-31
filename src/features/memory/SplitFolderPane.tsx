@@ -23,6 +23,7 @@ import { canvasPlainText } from "./noteBlocks";
 import { textLinksToTitle } from "./folderLinks";
 import { FolderFind } from "./FolderFind";
 import { NoteCanvas, normalizeNoteBody } from "./NoteCanvas";
+import { FolderLinkPreview, useFolderLinkPreview } from "./FolderLinkPreview";
 import {
   createTextNodeId,
   defaultFileSize,
@@ -112,6 +113,7 @@ export const SplitFolderPane = forwardRef<SplitFolderPaneHandle, Props>(function
   ref,
 ) {
   const t = useT();
+  const folderPreview = useFolderLinkPreview(items);
   const [files, setFiles] = useState<StoredFileDto[]>([]);
   const [filesReady, setFilesReady] = useState(false);
   const [bodyDraft, setBodyDraft] = useState(() => sanitizeNoteBody(item.body));
@@ -503,7 +505,11 @@ export const SplitFolderPane = forwardRef<SplitFolderPaneHandle, Props>(function
           text={bodyDraft}
           files={files}
           filesReady={filesReady}
-          folders={items.map((entry) => ({ id: entry.id, title: entry.title }))}
+          folders={items.map((entry) => ({
+            id: entry.id,
+            title: entry.title,
+            body: entry.id === item.id ? bodyDraft : entry.body,
+          }))}
           focusNodeId={findNodeId}
           disabled={disabled || lightboxIndex != null}
           active={active}
@@ -548,6 +554,11 @@ export const SplitFolderPane = forwardRef<SplitFolderPaneHandle, Props>(function
                 type="button"
                 key={entry.id}
                 className="memory-backlink"
+                data-link-folder={entry.id}
+                onPointerEnter={(event) => folderPreview.showFromElement(event.currentTarget)}
+                onPointerLeave={(event) =>
+                  folderPreview.leaveElement(event.currentTarget, event.relatedTarget)
+                }
                 onClick={() => onOpenFolder(entry.id)}
               >
                 {entry.title}
@@ -555,6 +566,19 @@ export const SplitFolderPane = forwardRef<SplitFolderPaneHandle, Props>(function
             ))}
           </div>
         )}
+        {folderPreview.preview ? (
+          <FolderLinkPreview
+            preview={folderPreview.preview}
+            previewRef={folderPreview.previewRef}
+            anchorRef={folderPreview.anchorRef}
+            onOpen={(id) => {
+              folderPreview.hidePreview();
+              onOpenFolder(id);
+            }}
+            onPointerEnter={folderPreview.onPreviewPointerEnter}
+            onPointerLeave={folderPreview.onPreviewPointerLeave}
+          />
+        ) : null}
       </div>
       {lightboxIndex != null && mediaFiles.length > 0 && (
         <PhotoLightbox

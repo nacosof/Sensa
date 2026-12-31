@@ -59,6 +59,17 @@ function readSavedMode(): Mode {
   return localStorage.getItem(ASK_MODE_KEY) === "chat" ? "chat" : "search";
 }
 
+function foldersMentioned(text: string, folders: MemoryItem[]) {
+  const lower = text.toLowerCase();
+  return folders.filter((folder) => {
+    const title = folder.title.trim();
+    if (!title) return false;
+    const needle = title.toLowerCase();
+    if (lower.includes(`[[${needle}]]`)) return true;
+    return needle.length >= 3 && lower.includes(needle);
+  });
+}
+
 function readSavedSearch(): AskResult | null {
   try {
     const raw = sessionStorage.getItem(SEARCH_RESULT_KEY);
@@ -647,15 +658,36 @@ export function AskPage() {
           {(messages.length > 0 || chatBusy) && (
             <div className="ask-chat" ref={chatRef} aria-live="polite">
               <div className="ask-chat-inner">
-                {messages.map((item, index) => (
-                  <div key={`${item.role}-${index}`} className={`ask-bubble is-${item.role}`}>
-                    {item.role === "assistant" ? (
-                      <AskMarkdown content={item.content} />
-                    ) : (
-                      <AskUserMessage content={item.content} />
-                    )}
-                  </div>
-                ))}
+                {messages.map((item, index) => {
+                  const linked =
+                    item.role === "assistant" ? foldersMentioned(item.content, graphItems) : [];
+                  return (
+                    <div key={`${item.role}-${index}`} className={`ask-bubble is-${item.role}`}>
+                      {item.role === "assistant" ? (
+                        <AskMarkdown content={item.content} />
+                      ) : (
+                        <AskUserMessage content={item.content} />
+                      )}
+                      {linked.length > 0 ? (
+                        <ul className="ask-chat-links">
+                          {linked.map((folder) => (
+                            <li key={folder.id}>
+                              <button
+                                type="button"
+                                className="ask-result-open"
+                                onClick={() => navigate(`/memory?id=${encodeURIComponent(folder.id)}`)}
+                              >
+                                <strong>{folder.title}</strong>
+                                <span>{tagsText(folder)}</span>
+                                <em>{t("ask.openFolder")}</em>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </div>
+                  );
+                })}
                 {chatBusy && (
                   <div className="ask-thinking" aria-label={t("ask.thinking")}>
                     <span />

@@ -49,6 +49,7 @@ import { searchMemory, type SearchHit, type SearchHitKind } from "./searchHits";
 import { FolderFind } from "./FolderFind";
 import { textLinksToTitle } from "./folderLinks";
 import { NoteCanvas, type DropPoint } from "./NoteCanvas";
+import { FolderLinkPreview, useFolderLinkPreview } from "./FolderLinkPreview";
 import { SplitFolderPane, type SplitFolderPaneHandle } from "./SplitFolderPane";
 import {
   canvasPlainText,
@@ -168,6 +169,7 @@ export function MemoryPage() {
   const [params, setParams] = useSearchParams();
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<MemoryItem[]>([]);
+  const folderPreview = useFolderLinkPreview(items);
   const [fileIndex, setFileIndex] = useState<MemoryFileIndexItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(
     () => params.get("id") || readLastFolderId(),
@@ -2550,7 +2552,14 @@ export function MemoryPage() {
                   }
                   files={files}
                   filesReady={filesReady}
-                  folders={items.map((item) => ({ id: item.id, title: item.title }))}
+                  folders={items.map((item) => ({
+                    id: item.id,
+                    title: item.title,
+                    body:
+                      item.id === selected?.id && selectedBodyId === bodySourceId
+                        ? bodyDraft
+                        : item.body,
+                  }))}
                   focusNodeId={findNodeId ?? params.get("node")}
                   disabled={busyId === selected.id || lightboxIndex != null || confirm != null}
                   active={focusSlot === 0 || !extraOpen}
@@ -2603,6 +2612,11 @@ export function MemoryPage() {
                         type="button"
                         key={item.id}
                         className="memory-backlink"
+                        data-link-folder={item.id}
+                        onPointerEnter={(event) => folderPreview.showFromElement(event.currentTarget)}
+                        onPointerLeave={(event) =>
+                          folderPreview.leaveElement(event.currentTarget, event.relatedTarget)
+                        }
                         onClick={() => openFolder(item.id)}
                       >
                         {item.title}
@@ -2806,6 +2820,19 @@ export function MemoryPage() {
           } else void onRemoveFile(confirm.id);
         }}
       />
+      {folderPreview.preview ? (
+        <FolderLinkPreview
+          preview={folderPreview.preview}
+          previewRef={folderPreview.previewRef}
+          anchorRef={folderPreview.anchorRef}
+          onOpen={(id) => {
+            folderPreview.hidePreview();
+            openFolder(id);
+          }}
+          onPointerEnter={folderPreview.onPreviewPointerEnter}
+          onPointerLeave={folderPreview.onPreviewPointerLeave}
+        />
+      ) : null}
     </section>
   );
 }

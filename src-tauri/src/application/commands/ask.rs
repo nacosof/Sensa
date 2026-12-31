@@ -5,6 +5,7 @@ use crate::domain::provider::find_meta;
 use crate::infrastructure::{llm, sqlite, storage};
 use crate::state::AppState;
 use chrono::{DateTime, Datelike, Duration, Local, TimeZone};
+use std::collections::HashSet;
 use tauri::State;
 
 #[tauri::command]
@@ -16,7 +17,7 @@ pub async fn ask_memory(state: State<'_, AppState>, query: String) -> Result<Ask
 
     let now = Local::now();
     let timeline = timeline_range(&query, now);
-    let (matched, provider, files) = {
+    let (matched, provider, files, catalog) = {
         let conn = state.db.lock().map_err(|e| e.to_string())?;
         let matched = if let Some(range) = timeline.as_ref() {
             let catalog = sqlite::list_history_items(&conn).map_err(|e| e.to_string())?;
@@ -26,7 +27,8 @@ pub async fn ask_memory(state: State<'_, AppState>, query: String) -> Result<Ask
         };
         let provider = active_provider(&conn)?;
         let files = sqlite::list_memory_file_records(&conn).map_err(|e| e.to_string())?;
-        (matched, provider, files)
+        let catalog = sqlite::list_items(&conn, None).map_err(|e| e.to_string())?;
+        (matched, provider, files, catalog)
     };
 
     let fallback = if matched.is_empty() {
@@ -56,11 +58,12 @@ pub async fn ask_memory(state: State<'_, AppState>, query: String) -> Result<Ask
     } else {
         matched.clone()
     };
+    let context_items = expand_linked_items(context_items, &catalog, 12);
 
     let context = if context_items.is_empty() {
         "По запросу в памяти ничего не нашлось.".to_string()
     } else {
-        memory_context(&context_items, 500, &files)
+        memory_context(&context_items, 500, &files, &catalog)
     };
     let today = now.format("%d.%m.%Y %H:%M").to_string();
 
@@ -74,6 +77,7 @@ pub async fn ask_memory(state: State<'_, AppState>, query: String) -> Result<Ask
                  Удалённые записи остаются в истории: скажи, что они удалены, и что в них было.\n\
                  Ответь на запрос пользователя по записям ниже коротко и обычным языком, называй записи их названиями.\n\
                  Ниже уже результаты быстрого поиска по памяти: названия папок, текст, теги и имена файлов. Опирайся только на них.\n\
+                 У записей указаны исходящие ссылки [[папка]] и обратные ссылки. Если нужна связанная папка, опирайся на эти связи и называй папку её названием.\n\
                  В записях бывают файлы: фото, видео, аудио и другие. Если файлы указаны, они есть в папке, даже если ты не видишь их содержимое.\n\
                  Не пиши id, оценки, служебные поля и не копируй список памяти.\n\
                  Подходящие папки приложение покажет отдельно.\n\
@@ -97,7 +101,7 @@ pub async fn ask_memory(state: State<'_, AppState>, query: String) -> Result<Ask
             ids.push(id);
         }
     }
-    let items = if ids.is_empty() {
+    let mut items = if ids.is_empty() {
         matched.clone()
     } else {
         let mut picked = Vec::new();
@@ -129,6 +133,7 @@ pub async fn ask_memory(state: State<'_, AppState>, query: String) -> Result<Ask
     };
     let answer = clean_search_answer(&answer);
     let answer = if answer.is_empty() { fallback } else { answer };
+    append_mentioned_folders(&mut items, &answer, &catalog);
 
     Ok(AskResult {
         query,
@@ -306,7 +311,7 @@ pub async fn chat_memory(
         stored_files.push(storage::store_attachment(state.inner(), item).await?);
     }
 
-    let (meta, config, items, mut history, count_before, current_title, files) = {
+    let (meta, config, items, mut history, count_before, current_title, files, catalog) = {
         let conn = state.db.lock().map_err(|e| e.to_string())?;
         let chat = sqlite::get_chat(&conn, &chat_id)
             .map_err(|e| e.to_string())?
@@ -377,7 +382,9 @@ pub async fn chat_memory(
         }
 
         let files = sqlite::list_memory_file_records(&conn).map_err(|e| e.to_string())?;
-        (meta, config, items, history, count_before, chat.title, files)
+        let catalog = sqlite::list_items(&conn, None).map_err(|e| e.to_string())?;
+        let items = expand_linked_items(items, &catalog, 12);
+        (meta, config, items, history, count_before, chat.title, files, catalog)
     };
 
     if let Some(last) = history.last_mut() {
@@ -393,13 +400,14 @@ pub async fn chat_memory(
             "По запросу в памяти ничего не нашлось.".to_string()
         }
     } else {
-        memory_context(&items, 600, &files)
+        memory_context(&items, 600, &files, &catalog)
     };
     let today = Local::now().format("%d.%m.%Y %H:%M").to_string();
 
     let system = format!(
         "Ты личный ассистент. У тебя есть доступ к локальной памяти пользователя и Timeline.\n\
          Ниже уже результаты быстрого поиска по памяти: названия папок, текст, теги и имена файлов. Опирайся на них, если они помогают ответить.\n\
+         У записей указаны исходящие ссылки [[папка]] и обратные ссылки. Если нужна связанная папка, опирайся на эти связи и называй папку её названием.\n\
          Сейчас {today}. У каждой записи указано время сохранения.\n\
          Если пользователь спрашивает, что сохранено сегодня, вчера, позавчера или в другой день, отвечай по этому времени.\n\
          Удалённые записи остаются в истории: скажи, что они удалены, и что в них было.\n\
@@ -703,10 +711,144 @@ fn files_label(item: &MemoryItem, files: &[(crate::domain::file::StoredFile, Str
     }
 }
 
+fn folder_link_titles(body: &str) -> Vec<String> {
+    let text = plain_memory_body(body);
+    let mut titles = Vec::new();
+    let mut rest = text.as_str();
+    while let Some(start) = rest.find("[[") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("]]") else {
+            break;
+        };
+        let title = after[..end].trim();
+        if !title.is_empty() && !title.contains('[') && !title.contains('\n') {
+            let key = title.to_lowercase();
+            if !titles.iter().any(|item: &String| item.to_lowercase() == key) {
+                titles.push(title.to_string());
+            }
+        }
+        rest = &after[end + 2..];
+    }
+    titles
+}
+
+fn find_folder_by_title<'a>(catalog: &'a [MemoryItem], title: &str) -> Option<&'a MemoryItem> {
+    let needle = title.trim().to_lowercase();
+    if needle.is_empty() {
+        return None;
+    }
+    catalog
+        .iter()
+        .find(|item| item.deleted_at.trim().is_empty() && item.title.trim().to_lowercase() == needle)
+}
+
+fn outgoing_label(item: &MemoryItem, catalog: &[MemoryItem]) -> String {
+    let titles = folder_link_titles(&item.body);
+    if titles.is_empty() {
+        return "нет".into();
+    }
+    titles
+        .into_iter()
+        .map(|title| match find_folder_by_title(catalog, &title) {
+            Some(folder) => format!("[[{title}]] -> {} (id={})", folder.title, folder.id),
+            None => format!("[[{title}]] -> нет папки"),
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn backlink_folders<'a>(item: &MemoryItem, catalog: &'a [MemoryItem]) -> Vec<&'a MemoryItem> {
+    let needle = item.title.trim().to_lowercase();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    catalog
+        .iter()
+        .filter(|other| {
+            other.id != item.id
+                && other.deleted_at.trim().is_empty()
+                && folder_link_titles(&other.body)
+                    .iter()
+                    .any(|title| title.to_lowercase() == needle)
+        })
+        .collect()
+}
+
+fn backlink_label(item: &MemoryItem, catalog: &[MemoryItem]) -> String {
+    let links = backlink_folders(item, catalog);
+    if links.is_empty() {
+        return "нет".into();
+    }
+    links
+        .into_iter()
+        .map(|folder| format!("{} (id={})", folder.title, folder.id))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn expand_linked_items(
+    mut items: Vec<MemoryItem>,
+    catalog: &[MemoryItem],
+    extra_limit: usize,
+) -> Vec<MemoryItem> {
+    let mut seen: HashSet<String> = items.iter().map(|item| item.id.clone()).collect();
+    let seeds = items.clone();
+    let mut added = 0usize;
+    for item in &seeds {
+        for title in folder_link_titles(&item.body) {
+            if added >= extra_limit {
+                return items;
+            }
+            let Some(folder) = find_folder_by_title(catalog, &title) else {
+                continue;
+            };
+            if seen.insert(folder.id.clone()) {
+                items.push(folder.clone());
+                added += 1;
+            }
+        }
+        for folder in backlink_folders(item, catalog) {
+            if added >= extra_limit {
+                return items;
+            }
+            if seen.insert(folder.id.clone()) {
+                items.push(folder.clone());
+                added += 1;
+            }
+        }
+    }
+    items
+}
+
+fn answer_mentions_folder(answer: &str, title: &str) -> bool {
+    let needle = title.trim().to_lowercase();
+    if needle.is_empty() {
+        return false;
+    }
+    let lower = answer.to_lowercase();
+    if lower.contains(&format!("[[{needle}]]")) {
+        return true;
+    }
+    needle.chars().count() >= 3 && lower.contains(&needle)
+}
+
+fn append_mentioned_folders(items: &mut Vec<MemoryItem>, answer: &str, catalog: &[MemoryItem]) {
+    let mut seen: HashSet<String> = items.iter().map(|item| item.id.clone()).collect();
+    for folder in catalog {
+        if folder.deleted_at.trim().is_empty()
+            && answer_mentions_folder(answer, &folder.title)
+            && seen.insert(folder.id.clone())
+        {
+            items.push(folder.clone());
+        }
+    }
+}
+
 fn memory_context(
     items: &[MemoryItem],
     body_limit: usize,
     files: &[(crate::domain::file::StoredFile, String, String)],
+    catalog: &[MemoryItem],
 ) -> String {
     if items.is_empty() {
         return "В памяти пока нет записей.".to_string();
@@ -716,7 +858,7 @@ fn memory_context(
         .map(|item| {
             let body: String = plain_memory_body(&item.body).chars().take(body_limit).collect();
             format!(
-                "- id={} | сохранено {}{} | {} | теги: {} | файлы: {} | {}",
+                "- id={} | сохранено {}{} | {} | теги: {} | файлы: {} | исходящие: {} | обратные: {} | {}",
                 item.id,
                 saved_label(item),
                 if item.deleted_at.trim().is_empty() {
@@ -731,6 +873,8 @@ fn memory_context(
                     item.tags.as_str()
                 },
                 files_label(item, files),
+                outgoing_label(item, catalog),
+                backlink_label(item, catalog),
                 if body.trim().is_empty() {
                     "текст: нет"
                 } else {
@@ -1039,7 +1183,7 @@ mod tests {
             "folder".into(),
             String::new(),
         )];
-        let context = memory_context(&[folder], 500, &files);
+        let context = memory_context(&[folder.clone()], 500, &files, &[folder]);
         assert!(context.contains("cat.jpg (фото)"));
     }
 }

@@ -285,6 +285,19 @@
   background: transparent;
 }
 
+.ask-chat-links {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+
+.ask-chat-links li {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+
 .ask-bubble p {
   margin: 0;
   font-size: 14px;

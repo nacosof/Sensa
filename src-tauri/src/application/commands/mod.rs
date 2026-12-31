@@ -13,7 +13,7 @@ mod settings;
 mod storage;
 
 pub use ask::{ask_memory, chat_memory};
-pub use attachments::{open_external_url, prepare_chat_attachments, read_clipboard_text};
+pub use attachments::{open_external_url, prepare_chat_attachments, read_clipboard_text, write_clipboard};
 pub use capture::capture_memory;
 pub use convert::{
     convert_image_bytes, convert_image_path, pick_image_file, preview_image_bytes, preview_image_path,

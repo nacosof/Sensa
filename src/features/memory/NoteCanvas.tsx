@@ -9,7 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { openExternalUrl, type StoredFileDto } from "../../shared/api/memory";
+import { openExternalUrl, writeClipboard, type StoredFileDto } from "../../shared/api/memory";
 import { matchesAction, matchesSaveShortcut } from "../../shared/shortcuts";
 import { useT } from "../../shared/i18n/useT";
 import { IconDelete } from "../../shared/ui/IconDelete";
@@ -22,6 +22,7 @@ import {
   IconVolumeMute,
 } from "../../shared/ui/icons";
 import { canvasTextParts, findFolderByTitle, shortenUrl } from "./folderLinks";
+import { FolderLinkPreview, useFolderLinkPreview } from "./FolderLinkPreview";
 import { paneMemoryIdAtPoint } from "./paneHit";
 import { useAudioPlayer, type AudioTrack } from "./AudioPlayer";
 import { loadAudioDuration, peekAudioDuration, rememberAudioDuration } from "./audioMeta";
@@ -44,6 +45,7 @@ export type { DropPoint } from "./noteBlocks";
 export type NoteFolderOption = {
   id: string;
   title: string;
+  body: string;
 };
 
 type FileMenuState = {
@@ -177,7 +179,7 @@ function paintTextEditor(
   el: HTMLDivElement,
   value: string,
   editing: boolean,
-  folders: { id: string; title: string }[],
+  folders: NoteFolderOption[],
 ) {
   if (editing) {
     const viewingLinks = Boolean(el.querySelector(".memory-url-link, .memory-folder-link"));
@@ -195,10 +197,11 @@ function paintTextEditor(
       }
       if (!part.title) return escapeHtml(part.text);
       const title = escapeHtml(part.title);
-      if (!findFolderByTitle(folders, part.title)) {
+      const folder = findFolderByTitle(folders, part.title);
+      if (!folder) {
         return `<span class="memory-folder-link is-missing">${title}</span>`;
       }
-      return `<button type="button" class="memory-folder-link" data-folder-title="${title}">${title}</button>`;
+      return `<button type="button" class="memory-folder-link" data-folder-title="${title}" data-link-folder="${escapeHtml(folder.id)}">${title}</button>`;
     })
     .join("");
   if (el.dataset.paint === `view:${html}`) return;
@@ -558,6 +561,7 @@ export function NoteCanvas({
   onOpenFolder,
 }: Props) {
   const t = useT();
+  const folderPreview = useFolderLinkPreview(folders);
   const shellRef = useRef<HTMLDivElement>(null);
   const boardRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -832,6 +836,10 @@ export function NoteCanvas({
         .join("\n\n");
       event.preventDefault();
       writeCanvasClipboard(event.clipboardData, { v: 1, nodes, files: clipFiles }, plain);
+      void writeClipboard(
+        plain,
+        clipFiles.map((file) => file.id),
+      );
     }
     window.addEventListener("copy", onCopy);
     return () => window.removeEventListener("copy", onCopy);
@@ -1295,6 +1303,7 @@ export function NoteCanvas({
 
   function onTextContextMenu(textId: string, event: ReactMouseEvent) {
     if (disabled) return;
+    folderPreview.dismissPreview();
     event.preventDefault();
     event.stopPropagation();
     if (isMultiSelectModifier(event)) {
@@ -1837,6 +1846,7 @@ export function NoteCanvas({
 
   function startDrag(node: CanvasNode, event: ReactPointerEvent) {
     if (disabled || event.button !== 0) return;
+    folderPreview.hidePreview();
     if (dragRef.current || resizeRef.current || marqueeRef.current) return;
     if ((event.target as HTMLElement).closest(".memory-free-fold, .memory-file-open")) return;
     pendingFolderLinkRef.current = null;
@@ -1951,6 +1961,7 @@ export function NoteCanvas({
   const selectedCount = selected.size;
 
   return (
+    <>
     <div
       ref={shellRef}
       className="memory-canvas-shell"
@@ -1966,8 +1977,22 @@ export function NoteCanvas({
         hoverNodeIdRef.current = id;
         if (id) lastScaleTargetRef.current = id;
       }}
-      onPointerLeave={() => {
+      onPointerOver={(event) => {
+        const link = (event.target as HTMLElement | null)?.closest?.(".memory-folder-link");
+        if (!(link instanceof HTMLElement) || link.classList.contains("is-missing")) return;
+        if (dragRef.current || activeTextIdRef.current) return;
+        folderPreview.showFromElement(link);
+      }}
+      onPointerOut={(event) => {
+        const link = (event.target as HTMLElement | null)?.closest?.(".memory-folder-link");
+        if (!(link instanceof HTMLElement)) return;
+        folderPreview.leaveElement(link, event.relatedTarget);
+      }}
+      onPointerLeave={(event) => {
         hoverNodeIdRef.current = null;
+        const next = event.relatedTarget;
+        if (next instanceof Node && folderPreview.previewRef.current?.contains(next)) return;
+        folderPreview.scheduleHide();
       }}
     >
       {selectedCount > 0 ? (
@@ -2428,6 +2453,20 @@ export function NoteCanvas({
       )}
     </div>
     </div>
+    {folderPreview.preview ? (
+      <FolderLinkPreview
+        preview={folderPreview.preview}
+        previewRef={folderPreview.previewRef}
+        anchorRef={folderPreview.anchorRef}
+        onOpen={(id) => {
+          folderPreview.hidePreview();
+          onOpenFolder?.(id);
+        }}
+        onPointerEnter={folderPreview.onPreviewPointerEnter}
+        onPointerLeave={folderPreview.onPreviewPointerLeave}
+      />
+    ) : null}
+    </>
   );
 }
 

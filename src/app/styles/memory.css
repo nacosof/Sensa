@@ -420,11 +420,6 @@
   isolation: isolate;
 }
 
-.memory-folder-pane.is-file-dragging,
-.memory-folder-pane.is-file-dragging .memory-main-body {
-  overflow: visible;
-}
-
 .memory-folder-pane.is-file-dragging {
   z-index: 36;
 }
@@ -826,6 +821,59 @@ body.is-canvas-dragging * {
   cursor: pointer;
 }
 
+.memory-folder-preview {
+  position: fixed;
+  z-index: 42;
+  width: min(280px, calc(100vw - 16px));
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 10px 28px color-mix(in srgb, #000 28%, transparent);
+  cursor: pointer;
+}
+
+.memory-folder-preview strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.memory-folder-preview p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+.memory-folder-preview img {
+  display: block;
+  width: 100%;
+  height: 120px;
+  object-fit: cover;
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.memory-folder-preview ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 3px;
+}
+
+.memory-folder-preview li {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .memory-note-canvas {
   display: grid;
   gap: 6px;
@@ -877,7 +925,7 @@ body.is-canvas-dragging * {
 .memory-free-node.is-selected {
   outline: 2px solid color-mix(in srgb, var(--accent, #6af) 80%, var(--ink));
   outline-offset: 3px;
-  border-radius: 10px;
+  border-radius: 6px;
 }
 
 .memory-free-node {

@@ -170,6 +170,13 @@ export function readClipboardText() {
   return invoke<string>("read_clipboard_text");
 }
 
+export function writeClipboard(text: string, fileIds: string[]) {
+  if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+    return Promise.resolve();
+  }
+  return invoke<void>("write_clipboard", { text, fileIds });
+}
+
 export function captureMemory(input: {
   body: string;
   title?: string | null;
