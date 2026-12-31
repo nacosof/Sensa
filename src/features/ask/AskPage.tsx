@@ -21,6 +21,7 @@ import { GRAPH_ALL_LIMIT } from "../../shared/api/graph";
 import type { AskResult, ChatMessage, ChatSession, MemoryItem } from "../../shared/api/types";
 import { useT } from "../../shared/i18n/useT";
 import { collectTags, recentTags, tagLabel, tagMark, tagMatches, tagsText } from "../../shared/memoryTags";
+import { ClearableInput } from "../../shared/ui/ClearableInput";
 import { IconDelete } from "../../shared/ui/IconDelete";
 import { IconArrowUp, IconChevron, IconPaperclip, IconPlus } from "../../shared/ui/icons";
 import { useCaptureModal } from "../capture/CaptureModalContext";
@@ -703,11 +704,11 @@ export function AskPage() {
             <label className="sr-only" htmlFor="ask-q">
               {t("ask.submit")}
             </label>
-            <input
+            <ClearableInput
               id="ask-q"
               type="text"
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={setQuery}
               onPaste={onPaste}
               placeholder={dragOver && mode === "chat" ? t("ask.dropHint") : t("ask.placeholder")}
               autoComplete="off"
@@ -967,11 +968,11 @@ export function AskPage() {
                   </button>
                   {mode === "search" && openMenu === "graphKinds" && (
                     <div className="ask-menu ask-menu-tags" aria-label={t("ask.graphTypes")}>
-                      <input
+                      <ClearableInput
                         ref={tagSearchRef}
                         className="ask-tag-search"
                         value={tagQuery}
-                        onChange={(event) => setTagQuery(event.target.value)}
+                        onChange={setTagQuery}
                         placeholder={t("ask.tagSearch")}
                         aria-label={t("ask.tagSearch")}
                         autoComplete="off"

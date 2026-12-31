@@ -1,7 +1,8 @@
 const WIDTH_KEY = "mmc.sideNav.width";
 const COLLAPSED_KEY = "mmc.sideNav.collapsed";
 const DEFAULT_REV_KEY = "mmc.sideNav.defaultRev";
-const DEFAULT_REV = "2";
+const DEFAULT_REV = "4";
+const PREVIOUS_MAX = 252;
 
 export const SIDE_NAV_MIN = 48;
 export const SIDE_NAV_MAX = 220;
@@ -18,7 +19,7 @@ export function readSideNavWidth(): number {
 
   if (localStorage.getItem(DEFAULT_REV_KEY) !== DEFAULT_REV) {
     localStorage.setItem(DEFAULT_REV_KEY, DEFAULT_REV);
-    if (stored == null || stored <= SIDE_NAV_MIN) return SIDE_NAV_DEFAULT;
+    if (stored == null || stored <= SIDE_NAV_MIN || stored >= PREVIOUS_MAX) return SIDE_NAV_DEFAULT;
     return stored;
   }
 

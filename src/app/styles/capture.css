@@ -79,6 +79,10 @@
   outline: none;
 }
 
+.clearable-input:has(> .capture-title) {
+  width: 100%;
+}
+
 .capture-title:focus {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
 }

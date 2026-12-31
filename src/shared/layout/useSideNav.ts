@@ -15,7 +15,15 @@ export function useSideNav() {
   const dragging = useRef(false);
 
   useEffect(() => {
-    writeSideNavWidth(width);
+    setWidth(readSideNavWidth());
+  }, []);
+
+  useEffect(() => {
+    setWidth((current) => Math.min(SIDE_NAV_MAX, Math.max(SIDE_NAV_MIN, current)));
+  }, []);
+
+  useEffect(() => {
+    writeSideNavWidth(Math.min(SIDE_NAV_MAX, Math.max(SIDE_NAV_MIN, width)));
   }, [width]);
 
   useEffect(() => {
@@ -65,11 +73,13 @@ export function useSideNav() {
     [collapsed, width],
   );
 
+  const visibleWidth = Math.min(SIDE_NAV_MAX, Math.max(SIDE_NAV_MIN, width));
+
   return {
-    width,
+    width: visibleWidth,
     collapsed,
     resizing,
-    showLabels: !collapsed && width >= 88,
+    showLabels: !collapsed && visibleWidth >= 88,
     toggleCollapsed,
     startResize,
   };

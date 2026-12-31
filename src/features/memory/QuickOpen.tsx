@@ -6,6 +6,7 @@ import type { MemoryItem } from "../../shared/api/types";
 import { watchModKeys } from "../../shared/hotkey";
 import { matchesAction } from "../../shared/shortcuts";
 import { useT } from "../../shared/i18n/useT";
+import { ClearableInput } from "../../shared/ui/ClearableInput";
 import { takeModal, useModalPresence } from "../../shared/exclusiveModal";
 import { canvasPlainText } from "./noteBlocks";
 
@@ -107,13 +108,13 @@ export function QuickOpen() {
         aria-label={t("quickOpen.title")}
         onMouseDown={(event) => event.stopPropagation()}
       >
-        <input
+        <ClearableInput
           ref={inputRef}
           className={`quick-open-input${visible.length > 0 || query.trim() ? "" : " is-alone"}`}
           value={query}
           placeholder={t("quickOpen.placeholder")}
           aria-label={t("quickOpen.title")}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={setQuery}
           onKeyDown={(event) => {
             if (event.key === "Escape") {
               event.preventDefault();

@@ -534,6 +534,10 @@
   align-items: center;
 }
 
+.ask-form-main .clearable-input {
+  min-width: 0;
+}
+
 .ask-form input[type="text"] {
   border: 0;
   background: transparent;
@@ -818,6 +822,10 @@
   min-width: 152px;
   max-width: 152px;
   gap: 6px;
+}
+
+.ask-menu .clearable-input {
+  width: 100%;
 }
 
 .ask-tag-search {

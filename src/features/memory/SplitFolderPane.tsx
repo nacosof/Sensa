@@ -1,10 +1,10 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import {
   attachMemoryFiles,
+  attachMemoryPaths,
   copyMemoryFiles,
   deleteMemoryFiles,
   listMemoryFiles,
-  moveMemoryFile,
   openStoredFile,
   updateMemoryBody,
   type StoredFileDto,
@@ -46,6 +46,8 @@ export type SplitFolderPaneHandle = {
   pasteText: (text: string) => Promise<void>;
   pasteClip: (clip: CanvasClipboard) => Promise<void>;
   pasteFiles: (list: File[]) => Promise<void>;
+  attachPaths: (paths: string[]) => Promise<void>;
+  reload: () => Promise<void>;
 };
 
 type Props = {
@@ -64,6 +66,10 @@ type Props = {
   onOpenFolder: (id: string) => void;
   onRemoveFileRequest: (fileId: string) => void;
   onRemoveFilesRequest: (ids: string[]) => void;
+  onMoveFile: (fileId: string, memoryId: string) => void;
+  onFileDragTarget: (memoryId: string | null) => void;
+  dropTarget: boolean;
+  dropHint: boolean;
 };
 
 function fileKind(file: StoredFileDto) {
@@ -98,6 +104,10 @@ export const SplitFolderPane = forwardRef<SplitFolderPaneHandle, Props>(function
     onOpenFolder,
     onRemoveFileRequest,
     onRemoveFilesRequest,
+    onMoveFile,
+    onFileDragTarget,
+    dropTarget,
+    dropHint,
   },
   ref,
 ) {
@@ -333,6 +343,86 @@ export const SplitFolderPane = forwardRef<SplitFolderPaneHandle, Props>(function
     }
   }
 
+  async function attachAddedFiles(attachedIds: string[], currentFiles: StoredFileDto[]) {
+    const nextFiles = await listMemoryFiles(item.id);
+    const addedIds =
+      attachedIds.length > 0
+        ? attachedIds
+        : nextFiles
+            .filter((file) => !currentFiles.some((old) => old.id === file.id))
+            .map((file) => file.id);
+    const current = loadCanvas(sanitizeNoteBody(bodyRef.current)).nodes;
+    const point = pasteTextPoint(current);
+    const addedFiles = nextFiles.filter((file) => addedIds.includes(file.id));
+    let y = point.y;
+    const nextBody = normalizeNoteBody(
+      updateCanvasNodes("", [
+        ...current,
+        ...addedFiles.map((file) => {
+          const size = defaultFileSize(file);
+          const node = {
+            type: "file" as const,
+            id: file.id,
+            x: point.x,
+            y,
+            w: size.w,
+            h: size.h,
+          };
+          y += size.h + FILE_STACK_GAP;
+          return node;
+        }),
+      ]),
+      nextFiles,
+    );
+    setFiles(nextFiles);
+    bodyRef.current = nextBody;
+    setBodyDraft(nextBody);
+    await enqueueWrite(() => updateMemoryBody(item.id, nextBody));
+    lastSavedRef.current = nextBody;
+    onBodySaved({ ...item, body: nextBody });
+    setCanvasRev((value) => value + 1);
+    notifyMemoryChanged();
+  }
+
+  async function reload() {
+    if (timerRef.current != null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    const nextFiles = await listMemoryFiles(item.id);
+    const nextBody = normalizeNoteBody(sanitizeNoteBody(bodyRef.current), nextFiles);
+    setFiles(nextFiles);
+    setFilesReady(true);
+    bodyRef.current = nextBody;
+    setBodyDraft(nextBody);
+    lastSavedRef.current = nextBody;
+    setCanvasRev((value) => value + 1);
+    if (nextBody !== item.body) {
+      const updated = await updateMemoryBody(item.id, nextBody);
+      onBodySaved(updated);
+    }
+  }
+
+  async function attachPaths(paths: string[]) {
+    if (!filesReady || paths.length === 0) return;
+    onError(null);
+    try {
+      const currentFiles = filesRef.current;
+      const room = 40 - currentFiles.length;
+      if (room <= 0) {
+        onError(t("ask.attachTooMany"));
+        return;
+      }
+      const attached = await attachMemoryPaths(item.id, paths, room);
+      await attachAddedFiles(
+        attached.map((file) => file.id),
+        currentFiles,
+      );
+    } catch (err) {
+      pasteError(err);
+    }
+  }
+
   async function pasteFiles(list: File[]) {
     if (!filesReady || list.length === 0) return;
     let pending: PendingAttachment[] = [];
@@ -347,44 +437,10 @@ export const SplitFolderPane = forwardRef<SplitFolderPaneHandle, Props>(function
         return;
       }
       const attached = await attachMemoryFiles(item.id, attachments);
-      const nextFiles = await listMemoryFiles(item.id);
-      const addedIds =
-        attached.length > 0
-          ? attached.map((file) => file.id)
-          : nextFiles
-              .filter((file) => !currentFiles.some((old) => old.id === file.id))
-              .map((file) => file.id);
-      const current = loadCanvas(sanitizeNoteBody(bodyRef.current)).nodes;
-      const point = pasteTextPoint(current);
-      const addedFiles = nextFiles.filter((file) => addedIds.includes(file.id));
-      let y = point.y;
-      const nextBody = normalizeNoteBody(
-        updateCanvasNodes("", [
-          ...current,
-          ...addedFiles.map((file) => {
-            const size = defaultFileSize(file);
-            const node = {
-              type: "file" as const,
-              id: file.id,
-              x: point.x,
-              y,
-              w: size.w,
-              h: size.h,
-            };
-            y += size.h + FILE_STACK_GAP;
-            return node;
-          }),
-        ]),
-        nextFiles,
+      await attachAddedFiles(
+        attached.map((file) => file.id),
+        currentFiles,
       );
-      setFiles(nextFiles);
-      bodyRef.current = nextBody;
-      setBodyDraft(nextBody);
-      await enqueueWrite(() => updateMemoryBody(item.id, nextBody));
-      lastSavedRef.current = nextBody;
-      onBodySaved({ ...item, body: nextBody });
-      setCanvasRev((value) => value + 1);
-      notifyMemoryChanged();
     } catch (err) {
       pasteError(err);
     } finally {
@@ -420,14 +476,17 @@ export const SplitFolderPane = forwardRef<SplitFolderPaneHandle, Props>(function
     pasteText,
     pasteClip,
     pasteFiles,
+    attachPaths,
+    reload,
   }));
 
   return (
     <div
       className={`memory-folder-pane memory-pane-split${active ? " is-active" : ""}${
         span ? " is-span" : ""
-      }`}
+      }${dropTarget ? " is-drop-target" : ""}`}
       data-pane-slot={slot}
+      data-memory-id={item.id}
       onPointerDown={onFocus}
     >
       <FolderFind
@@ -437,6 +496,7 @@ export const SplitFolderPane = forwardRef<SplitFolderPaneHandle, Props>(function
         onFocusNode={setFindNodeId}
       />
       <div className="memory-main-body">
+        {dropHint && <p className="memory-drop-hint">{t("memory.dropHint")}</p>}
         <NoteCanvas
           key={`${item.id}:${canvasRev}`}
           entryId={item.id}
@@ -476,29 +536,8 @@ export const SplitFolderPane = forwardRef<SplitFolderPaneHandle, Props>(function
             }
             onRemoveFilesRequest(ids);
           }}
-          onMoveFile={(fileId, memoryId) => {
-            if (memoryId === item.id) return;
-            void (async () => {
-              try {
-                await moveMemoryFile(fileId, memoryId);
-                const nextFiles = await listMemoryFiles(item.id);
-                const nextBody = normalizeNoteBody(
-                  removeFileFromBody(sanitizeNoteBody(bodyRef.current), fileId),
-                  nextFiles,
-                );
-                setFiles(nextFiles);
-                bodyRef.current = nextBody;
-                setBodyDraft(nextBody);
-                await enqueueWrite(() => updateMemoryBody(item.id, nextBody));
-                lastSavedRef.current = nextBody;
-                onBodySaved({ ...item, body: nextBody });
-                setCanvasRev((value) => value + 1);
-                notifyMemoryChanged();
-              } catch (err) {
-                onError(err instanceof Error ? err.message : String(err));
-              }
-            })();
-          }}
+          onMoveFile={onMoveFile}
+          onFileDragTarget={onFileDragTarget}
           onOpenFolder={onOpenFolder}
         />
         {backlinks.length > 0 && (

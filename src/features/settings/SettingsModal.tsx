@@ -37,10 +37,12 @@ export function SettingsModal() {
     function onKeyDown(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
       if (isShortcutCapturing()) return;
+      event.preventDefault();
+      event.stopPropagation();
       closeSettings();
     }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [open, closeSettings]);
 
   if (!open) return null;

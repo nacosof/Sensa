@@ -9,6 +9,7 @@ export type MessageKey =
   | "nav.settings"
   | "nav.main"
   | "nav.resize"
+  | "input.clear"
   | "title.showPanel"
   | "title.hidePanel"
   | "title.minimize"
@@ -19,6 +20,7 @@ export type MessageKey =
   | "player.next"
   | "player.play"
   | "player.pause"
+  | "player.close"
   | "settings.title"
   | "settings.close"
   | "settings.appearance"
@@ -320,6 +322,7 @@ const ru: Record<MessageKey, string> = {
   "nav.settings": "Настройки",
   "nav.main": "Основная навигация",
   "nav.resize": "Изменить ширину панели",
+  "input.clear": "Очистить",
   "title.showPanel": "Показать панель",
   "title.hidePanel": "Скрыть панель",
   "title.minimize": "Свернуть",
@@ -330,6 +333,7 @@ const ru: Record<MessageKey, string> = {
   "player.next": "Следующая",
   "player.play": "Играть",
   "player.pause": "Пауза",
+  "player.close": "Закрыть плеер",
   "settings.title": "Настройки",
   "settings.close": "Закрыть",
   "settings.appearance": "Внешний вид",
@@ -632,6 +636,7 @@ const en: Record<MessageKey, string> = {
   "nav.settings": "Settings",
   "nav.main": "Main navigation",
   "nav.resize": "Resize side panel",
+  "input.clear": "Clear",
   "title.showPanel": "Show panel",
   "title.hidePanel": "Hide panel",
   "title.minimize": "Minimize",
@@ -642,6 +647,7 @@ const en: Record<MessageKey, string> = {
   "player.next": "Next",
   "player.play": "Play",
   "player.pause": "Pause",
+  "player.close": "Close player",
   "settings.title": "Settings",
   "settings.close": "Close",
   "settings.appearance": "Appearance",

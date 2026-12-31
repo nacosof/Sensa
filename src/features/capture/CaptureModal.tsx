@@ -11,6 +11,7 @@ import { captureMemory, prepareChatAttachments } from "../../shared/api/memory";
 import { notifyMemoryChanged } from "../../shared/api/memoryEvents";
 
 import { useT } from "../../shared/i18n/useT";
+import { ClearableInput } from "../../shared/ui/ClearableInput";
 import { IconDelete } from "../../shared/ui/IconDelete";
 import { TagInput } from "../../shared/ui/TagInput";
 import { IconPaperclip } from "../../shared/ui/icons";
@@ -297,11 +298,11 @@ export function CaptureModal() {
             </ul>
           )}
 
-          <input
+          <ClearableInput
             ref={titleRef}
             className="capture-title"
             value={title}
-            onChange={(event) => setTitle(event.target.value)}
+            onChange={setTitle}
             placeholder={t("capture.folderName")}
             aria-label={t("capture.folderName")}
             maxLength={96}

@@ -3,9 +3,11 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
 import type { StoredFileDto } from "../../shared/api/memory";
@@ -19,6 +21,7 @@ import {
   IconVolumeMute,
 } from "../../shared/ui/icons";
 import { loadAudioSrc } from "./audioSrc";
+import { rememberAudioDuration } from "./audioMeta";
 import { readTrackVolume, writeTrackVolume } from "./audioVolume";
 
 export type AudioTrack = Pick<StoredFileDto, "id" | "name" | "mime" | "kind">;
@@ -41,11 +44,35 @@ type AudioPlayerValue = {
   seek: (time: number) => void;
   setTrackVolume: (fileId: string, volume: number) => void;
   syncPlaylist: (memoryId: string, playlist: AudioTrack[], ready: boolean) => void;
+  dismiss: () => void;
   next: () => void;
   prev: () => void;
 };
 
 const AudioPlayerContext = createContext<AudioPlayerValue | null>(null);
+
+const audioHost = {
+  el: null as HTMLAudioElement | null,
+  objectUrl: null as string | null,
+  playlist: [] as AudioTrack[],
+  track: null as AudioTrack | null,
+  memoryId: null as string | null,
+};
+
+function getPlayerAudio() {
+  if (audioHost.el?.isConnected) return audioHost.el;
+  const existing = document.querySelector("audio.app-audio-player");
+  if (existing instanceof HTMLAudioElement) {
+    audioHost.el = existing;
+    return existing;
+  }
+  const audio = document.createElement("audio");
+  audio.className = "app-audio-player";
+  audio.preload = "auto";
+  document.body.appendChild(audio);
+  audioHost.el = audio;
+  return audio;
+}
 
 export function useAudioPlayer() {
   const value = useContext(AudioPlayerContext);
@@ -55,17 +82,23 @@ export function useAudioPlayer() {
 
 export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const objectUrlRef = useRef<string | null>(null);
-  const playlistRef = useRef<AudioTrack[]>([]);
-  const trackRef = useRef<AudioTrack | null>(null);
-  const memoryIdRef = useRef<string | null>(null);
+  const objectUrlRef = useRef<string | null>(audioHost.objectUrl);
+  const playlistRef = useRef<AudioTrack[]>(audioHost.playlist);
+  const trackRef = useRef<AudioTrack | null>(audioHost.track);
+  const memoryIdRef = useRef<string | null>(audioHost.memoryId);
   const pendingSeekRef = useRef<number | null>(null);
-  const [track, setTrack] = useState<AudioTrack | null>(null);
-  const [memoryId, setMemoryId] = useState<string | null>(null);
-  const [playing, setPlaying] = useState(false);
-  const [current, setCurrent] = useState(0);
-  const [duration, setDuration] = useState(0);
+  const [track, setTrack] = useState<AudioTrack | null>(audioHost.track);
+  const [memoryId, setMemoryId] = useState<string | null>(audioHost.memoryId);
+  const [playing, setPlaying] = useState(() =>
+    Boolean(audioHost.track && audioHost.el && !audioHost.el.paused),
+  );
+  const [current, setCurrent] = useState(() => audioHost.el?.currentTime || 0);
+  const [duration, setDuration] = useState(() => audioHost.el?.duration || 0);
   const [volumes, setVolumes] = useState<Record<string, number>>({});
+
+  if (typeof document !== "undefined" && !audioRef.current) {
+    audioRef.current = getPlayerAudio();
+  }
 
   const volumeOf = useCallback(
     (fileId: string) => volumes[fileId] ?? readTrackVolume(fileId),
@@ -84,20 +117,23 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     if (objectUrlRef.current) {
       URL.revokeObjectURL(objectUrlRef.current);
       objectUrlRef.current = null;
+      audioHost.objectUrl = null;
     }
   }, []);
 
   const loadTrack = useCallback(
     async (next: AudioTrack, startAt = 0) => {
-      const audio = audioRef.current;
-      if (!audio) return;
+      const audio = audioRef.current ?? getPlayerAudio();
+      audioRef.current = audio;
       releaseSrc();
       const loaded = await loadAudioSrc(next.id, next.mime);
       objectUrlRef.current = loaded.objectUrl;
+      audioHost.objectUrl = loaded.objectUrl;
       pendingSeekRef.current = startAt > 0 ? startAt : null;
       audio.src = loaded.src;
       applyTrackVolume(next.id);
       trackRef.current = next;
+      audioHost.track = next;
       setTrack(next);
       setCurrent(startAt);
       setDuration(0);
@@ -108,7 +144,9 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   const playTrack = useCallback(
     async (next: AudioTrack, playlist: AudioTrack[], nextMemoryId: string, startAt = 0) => {
       playlistRef.current = playlist.length > 0 ? playlist : [next];
+      audioHost.playlist = playlistRef.current;
       memoryIdRef.current = nextMemoryId;
+      audioHost.memoryId = nextMemoryId;
       setMemoryId(nextMemoryId);
       const audio = audioRef.current;
       if (!audio) return;
@@ -149,7 +187,9 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     async (next: AudioTrack, playlist: AudioTrack[], nextMemoryId: string) => {
       if (trackRef.current?.id === next.id) {
         playlistRef.current = playlist.length > 0 ? playlist : [next];
+        audioHost.playlist = playlistRef.current;
         memoryIdRef.current = nextMemoryId;
+        audioHost.memoryId = nextMemoryId;
         setMemoryId(nextMemoryId);
         await toggle();
         return;
@@ -203,10 +243,29 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     void playIndex(index < 0 ? 0 : index - 1);
   }, [playIndex]);
 
+  const dismiss = useCallback(() => {
+    const audio = audioRef.current;
+    audio?.pause();
+    releaseSrc();
+    if (audio) audio.removeAttribute("src");
+    trackRef.current = null;
+    audioHost.track = null;
+    memoryIdRef.current = null;
+    audioHost.memoryId = null;
+    playlistRef.current = [];
+    audioHost.playlist = [];
+    setTrack(null);
+    setMemoryId(null);
+    setPlaying(false);
+    setCurrent(0);
+    setDuration(0);
+  }, [releaseSrc]);
+
   const syncPlaylist = useCallback((nextMemoryId: string, playlist: AudioTrack[], ready: boolean) => {
     if (!ready) return;
     if (memoryIdRef.current !== nextMemoryId) return;
     playlistRef.current = playlist;
+    audioHost.playlist = playlist;
     const currentId = trackRef.current?.id;
     if (!currentId) return;
     if (playlist.some((item) => item.id === currentId)) return;
@@ -215,6 +274,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     releaseSrc();
     if (audio) audio.removeAttribute("src");
     trackRef.current = null;
+    audioHost.track = null;
     setTrack(null);
     setPlaying(false);
     setCurrent(0);
@@ -222,11 +282,13 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   }, [releaseSrc]);
 
   useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
+    const audio = audioRef.current ?? getPlayerAudio();
+    audioRef.current = audio;
     const onTime = () => setCurrent(audio.currentTime || 0);
     const onMeta = () => {
-      setDuration(audio.duration || 0);
+      const nextDuration = audio.duration || 0;
+      setDuration(nextDuration);
+      if (trackRef.current) rememberAudioDuration(trackRef.current.id, nextDuration);
       const pending = pendingSeekRef.current;
       if (pending != null) {
         audio.currentTime = pending;
@@ -253,15 +315,20 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     audio.addEventListener("play", onPlay);
     audio.addEventListener("pause", onPause);
     audio.addEventListener("ended", onEnded);
+    if (trackRef.current && audio.duration) {
+      setDuration(audio.duration);
+      rememberAudioDuration(trackRef.current.id, audio.duration);
+    }
+    setPlaying(!audio.paused && Boolean(trackRef.current));
+    setCurrent(audio.currentTime || 0);
     return () => {
       audio.removeEventListener("timeupdate", onTime);
       audio.removeEventListener("loadedmetadata", onMeta);
       audio.removeEventListener("play", onPlay);
       audio.removeEventListener("pause", onPause);
       audio.removeEventListener("ended", onEnded);
-      releaseSrc();
     };
-  }, [playIndex, releaseSrc]);
+  }, [playIndex]);
 
   const value = useMemo(
     () => ({
@@ -277,6 +344,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       seek,
       setTrackVolume,
       syncPlaylist,
+      dismiss,
       next,
       prev,
     }),
@@ -293,6 +361,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       seek,
       setTrackVolume,
       syncPlaylist,
+      dismiss,
       next,
       prev,
     ],
@@ -301,19 +370,68 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   return (
     <AudioPlayerContext.Provider value={value}>
       {children}
-      <audio ref={audioRef} className="app-audio-player" preload="auto" />
     </AudioPlayerContext.Provider>
   );
+}
+
+function playerBounds(width: number, height: number) {
+  const title = document.querySelector(".title-bar");
+  const nav = document.querySelector(".side-nav");
+  const titleBottom = title instanceof HTMLElement ? title.getBoundingClientRect().bottom : 36;
+  const navRight =
+    nav instanceof HTMLElement && nav.getBoundingClientRect().width > 1
+      ? nav.getBoundingClientRect().right
+      : 0;
+  const pad = 8;
+  return {
+    minX: navRight + pad,
+    minY: titleBottom + pad,
+    maxX: Math.max(navRight + pad, window.innerWidth - width - pad),
+    maxY: Math.max(titleBottom + pad, window.innerHeight - height - pad),
+  };
+}
+
+function clampPlayerPos(x: number, y: number, width: number, height: number) {
+  const bounds = playerBounds(width, height);
+  return {
+    x: Math.min(bounds.maxX, Math.max(bounds.minX, x)),
+    y: Math.min(bounds.maxY, Math.max(bounds.minY, y)),
+  };
 }
 
 export function NowPlaying() {
   const t = useT();
   const player = useAudioPlayer();
+  const modalRef = useRef<HTMLDivElement>(null);
   const volumeWrapRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{ dx: number; dy: number } | null>(null);
   const [volumeOpen, setVolumeOpen] = useState(false);
+  const [volumeUp, setVolumeUp] = useState(false);
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   const trackId = player.track?.id ?? "";
   const volume = trackId ? player.volumeOf(trackId) : 1;
   const muted = volume <= 0;
+
+  useLayoutEffect(() => {
+    if (!pos) return;
+    const modal = modalRef.current;
+    if (!modal) return;
+    const next = clampPlayerPos(pos.x, pos.y, modal.offsetWidth, modal.offsetHeight);
+    if (next.x !== pos.x || next.y !== pos.y) setPos(next);
+  }, [pos]);
+
+  useEffect(() => {
+    function onResize() {
+      setPos((prev) => {
+        if (!prev) return prev;
+        const modal = modalRef.current;
+        if (!modal) return prev;
+        return clampPlayerPos(prev.x, prev.y, modal.offsetWidth, modal.offsetHeight);
+      });
+    }
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   useEffect(() => {
     if (!volumeOpen) return;
@@ -345,8 +463,51 @@ export function NowPlaying() {
     applyVolume(1 - (clientY - rect.top) / rect.height);
   }
 
+  function startDrag(event: ReactPointerEvent<HTMLSpanElement>) {
+    if (event.button !== 0) return;
+    const modal = modalRef.current;
+    if (!modal) return;
+    const rect = modal.getBoundingClientRect();
+    dragRef.current = { dx: event.clientX - rect.left, dy: event.clientY - rect.top };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  }
+
+  function moveDrag(event: ReactPointerEvent<HTMLSpanElement>) {
+    const drag = dragRef.current;
+    const modal = modalRef.current;
+    if (!drag || !modal) return;
+    setPos(
+      clampPlayerPos(
+        event.clientX - drag.dx,
+        event.clientY - drag.dy,
+        modal.offsetWidth,
+        modal.offsetHeight,
+      ),
+    );
+  }
+
+  function stopDrag(event: ReactPointerEvent<HTMLSpanElement>) {
+    if (!dragRef.current) return;
+    dragRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  }
+
+  function placeVolume() {
+    const modal = modalRef.current;
+    if (!modal) return;
+    const rect = modal.getBoundingClientRect();
+    setVolumeUp(window.innerHeight - rect.bottom < 112);
+  }
+
   return (
-    <div className="now-playing-modal">
+    <div
+      ref={modalRef}
+      className="now-playing-modal"
+      style={pos ? { left: pos.x, top: pos.y, right: "auto" } : undefined}
+    >
       <div className="now-playing-row">
         <button
           type="button"
@@ -375,7 +536,14 @@ export function NowPlaying() {
         >
           <IconSkipForward />
         </button>
-        <span className="now-playing-name" title={player.track.name}>
+        <span
+          className="now-playing-name"
+          title={player.track.name}
+          onPointerDown={startDrag}
+          onPointerMove={moveDrag}
+          onPointerUp={stopDrag}
+          onPointerCancel={stopDrag}
+        >
           {player.track.name}
         </span>
         <div
@@ -383,7 +551,7 @@ export function NowPlaying() {
           className={`now-playing-volume${volumeOpen ? " is-open" : ""}`}
         >
           {volumeOpen ? (
-            <div className="now-playing-volume-pop">
+            <div className={`now-playing-volume-pop${volumeUp ? " is-up" : ""}`}>
               <div
                 className="now-playing-volume-track"
                 role="slider"
@@ -428,11 +596,25 @@ export function NowPlaying() {
             className="now-playing-btn"
             aria-label="Volume"
             aria-expanded={volumeOpen}
-            onClick={() => setVolumeOpen((open) => !open)}
+            onClick={() => {
+              placeVolume();
+              setVolumeOpen((open) => !open);
+            }}
           >
             {muted ? <IconVolumeMute /> : <IconVolume />}
           </button>
         </div>
+        <button
+          type="button"
+          className="now-playing-btn now-playing-close"
+          title={t("player.close")}
+          aria-label={t("player.close")}
+          onClick={player.dismiss}
+        >
+          <svg viewBox="0 0 12 12" aria-hidden="true">
+            <path d="M3 3l6 6M9 3L3 9" />
+          </svg>
+        </button>
       </div>
     </div>
   );

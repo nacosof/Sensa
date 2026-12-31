@@ -7,6 +7,7 @@ import { takeModal, useModalPresence } from "../../shared/exclusiveModal";
 import { watchModKeys } from "../../shared/hotkey";
 import { matchesAction } from "../../shared/shortcuts";
 import { useT } from "../../shared/i18n/useT";
+import { ClearableInput } from "../../shared/ui/ClearableInput";
 import { searchMemory, type SearchHit, type SearchHitKind } from "./searchHits";
 
 const KIND_LABEL: Record<SearchHitKind, "globalSearch.folder" | "globalSearch.tag" | "globalSearch.text" | "globalSearch.file"> = {
@@ -115,13 +116,13 @@ export function GlobalSearch() {
         aria-label={t("globalSearch.title")}
         onMouseDown={(event) => event.stopPropagation()}
       >
-        <input
+        <ClearableInput
           ref={inputRef}
           className={`quick-open-input${hits.length > 0 || query.trim() ? "" : " is-alone"}`}
           value={query}
           placeholder={t("globalSearch.placeholder")}
           aria-label={t("globalSearch.title")}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={setQuery}
           onKeyDown={(event) => {
             if (event.key === "Escape") {
               event.preventDefault();

@@ -33,7 +33,9 @@ import { useT } from "../../shared/i18n/useT";
 import { formatTagsInput, tagsText } from "../../shared/memoryTags";
 import { ConfirmDialog } from "../../shared/ui/ConfirmDialog";
 import { TagInput } from "../../shared/ui/TagInput";
-import { IconFolder, IconPlus } from "../../shared/ui/icons";
+import { ClearableInput } from "../../shared/ui/ClearableInput";
+import { IconFolder, IconPlus, IconSearch } from "../../shared/ui/icons";
+import { cssPointFromOsDrag, paneMemoryIdAtPoint } from "./paneHit";
 import {
   collectFromDataTransfer,
   collectFromFileList,
@@ -83,6 +85,11 @@ function readLastFolderId() {
 function writeLastFolderId(id: string | null) {
   if (id) localStorage.setItem(LAST_FOLDER_KEY, id);
   else localStorage.removeItem(LAST_FOLDER_KEY);
+}
+
+function folderMark(title: string) {
+  const ch = [...title.trim()][0];
+  return ch ? ch.toUpperCase() : "•";
 }
 
 function clipboardPlainText(data: DataTransfer | null) {
@@ -171,6 +178,9 @@ export function MemoryPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState(false);
+  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
+  const lastDropTargetRef = useRef<string | null>(null);
+  const lastHtmlDragPointRef = useRef<{ x: number; y: number; at: number } | null>(null);
   const [bodyDraft, setBodyDraft] = useState("");
   const bodyDraftRef = useRef("");
   const filesRef = useRef<StoredFileDto[]>([]);
@@ -184,10 +194,12 @@ export function MemoryPage() {
   const [dontAskSelectedDelete, setDontAskSelectedDelete] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const addFilesRef = useRef<(list: FileList | File[] | null) => Promise<void>>(async () => {});
-  const attachDroppedRef = useRef<(attachments: ChatAttachment[]) => Promise<void>>(async () => {});
-  const attachDroppedPathsRef = useRef<(paths: string[], room: number) => Promise<void>>(
-    async () => {},
-  );
+  const attachDroppedRef = useRef<
+    (attachments: ChatAttachment[], targetId?: string | null) => Promise<void>
+  >(async () => {});
+  const attachDroppedPathsRef = useRef<
+    (paths: string[], room: number, targetId?: string | null) => Promise<void>
+  >(async () => {});
   const pasteCanvasRef = useRef<(clip: CanvasClipboard) => Promise<void>>(async () => {});
   const pasteTextRef = useRef<(text: string) => Promise<void>>(async () => {});
   const undoRef = useRef<
@@ -286,8 +298,34 @@ export function MemoryPage() {
   const [navHost, setNavHost] = useState<HTMLElement | null>(null);
 
   useLayoutEffect(() => {
-    setNavHost(document.getElementById("side-nav-memory"));
-  }, []);
+    const el = document.getElementById("side-nav-memory");
+    setNavHost((prev) => (prev === el ? prev : el));
+  });
+
+  useLayoutEffect(() => {
+    const nav = folderNavRef.current;
+    const footer = document.querySelector(".side-nav-footer");
+    const host = navHost;
+    if (!nav || !footer || !host) return;
+
+    const update = () => {
+      const visible =
+        host.getBoundingClientRect().height > 12 && getComputedStyle(host).visibility !== "hidden";
+      const reaches = visible && nav.scrollHeight > nav.clientHeight + 2;
+      footer.classList.toggle("is-flush", reaches);
+    };
+
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(nav);
+    observer.observe(host);
+    nav.addEventListener("scroll", update, { passive: true });
+    return () => {
+      observer.disconnect();
+      nav.removeEventListener("scroll", update);
+      footer.classList.remove("is-flush");
+    };
+  }, [navHost, items, query]);
   const folderDragRef = useRef<{
     id: string;
     x: number;
@@ -1525,10 +1563,56 @@ export function MemoryPage() {
     }
   }
 
-  async function receiveDropped(attachments: ChatAttachment[]) {
+  function paneMemoryIdAt(clientX: number, clientY: number) {
+    return paneMemoryIdAtPoint(clientX, clientY) || null;
+  }
+
+  function dropPaneId(clientX: number, clientY: number) {
+    return (
+      hoverOpenPaneId(clientX, clientY) ??
+      lastDropTargetRef.current ??
+      (extraIdsRef.current.some(Boolean) ? null : selectedIdRef.current)
+    );
+  }
+
+  function hoverOpenPaneId(clientX: number, clientY: number) {
+    const id = paneMemoryIdAt(clientX, clientY);
+    if (!id) return null;
+    if (id === selectedIdRef.current || extraIdsRef.current.includes(id)) return id;
+    return null;
+  }
+
+  function setDropTargetPane(id: string | null) {
+    if (id) lastDropTargetRef.current = id;
+    setDropTargetId((prev) => (prev === id ? prev : id));
+  }
+
+  function onFileDragTarget(memoryId: string | null) {
+    if (!memoryId) {
+      setDropTargetPane(null);
+      return;
+    }
+    const open = memoryId === selectedIdRef.current || extraIdsRef.current.includes(memoryId);
+    setDropTargetPane(open ? memoryId : null);
+  }
+
+  function logicalDragPoint(position: {
+    x: number;
+    y: number;
+    toLogical?: (scaleFactor: number) => { x: number; y: number };
+  }) {
+    const html = lastHtmlDragPointRef.current;
+    if (html && performance.now() - html.at < 160) return { x: html.x, y: html.y };
+    return cssPointFromOsDrag(position);
+  }
+
+  async function receiveDropped(attachments: ChatAttachment[], targetId = selectedIdRef.current) {
     if (captureOpenRef.current || attachments.length === 0) return;
-    if (!selectedIdRef.current) {
+    if (!targetId) {
       setError(t("memory.dropNeedFolder"));
+      return;
+    }
+    if (targetId !== selectedIdRef.current) {
       return;
     }
     if (!filesReadyRef.current) {
@@ -1538,10 +1622,22 @@ export function MemoryPage() {
     await attachToSelected(attachments);
   }
 
-  async function receiveDroppedPaths(paths: string[], room: number) {
+  async function receiveDroppedPaths(
+    paths: string[],
+    room: number,
+    targetId = selectedIdRef.current,
+  ) {
     if (captureOpenRef.current || paths.length === 0) return;
-    if (!selectedIdRef.current) {
+    if (!targetId) {
       setError(t("memory.dropNeedFolder"));
+      return;
+    }
+    if (targetId !== selectedIdRef.current) {
+      const pane = extraPaneRefs.current[targetId];
+      if (!pane) return;
+      const slot = extraIdsRef.current.findIndex((id) => id === targetId);
+      if (slot >= 0) focusPaneSlot((slot + 1) as 1 | 2 | 3);
+      await pane.attachPaths(paths);
       return;
     }
     if (!filesReadyRef.current) {
@@ -1729,20 +1825,30 @@ export function MemoryPage() {
         const payload = event.payload;
         if (payload.type === "enter" || payload.type === "over") {
           setDragOver(true);
+          const point = logicalDragPoint(payload.position);
+          setDropTargetPane(hoverOpenPaneId(point.x, point.y));
           return;
         }
         if (payload.type === "leave") {
           setDragOver(false);
+          setDropTargetPane(null);
+          lastDropTargetRef.current = null;
+          lastHtmlDragPointRef.current = null;
           return;
         }
         if (payload.type !== "drop") return;
         setDragOver(false);
+        const point = logicalDragPoint(payload.position);
+        const targetId = dropPaneId(point.x, point.y);
+        setDropTargetPane(null);
+        lastDropTargetRef.current = null;
+        lastHtmlDragPointRef.current = null;
         const room = 40 - filesRef.current.length;
-        if (room <= 0) {
+        if (targetId === selectedIdRef.current && room <= 0) {
           setError(t("ask.attachTooMany"));
           return;
         }
-        void attachDroppedPathsRef.current(payload.paths, room);
+        void attachDroppedPathsRef.current(payload.paths, room, targetId);
       })
       .then((fn) => {
         if (!alive) {
@@ -1764,31 +1870,59 @@ export function MemoryPage() {
     if (![...event.dataTransfer.types].includes("Files")) return;
     event.preventDefault();
     dragDepth.current += 1;
+    lastHtmlDragPointRef.current = { x: event.clientX, y: event.clientY, at: performance.now() };
     setDragOver(true);
+    setDropTargetPane(hoverOpenPaneId(event.clientX, event.clientY));
   }
 
   function onHtmlDragOver(event: DragEvent<HTMLElement>) {
     if (![...event.dataTransfer.types].includes("Files")) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "copy";
+    lastHtmlDragPointRef.current = { x: event.clientX, y: event.clientY, at: performance.now() };
+    setDropTargetPane(hoverOpenPaneId(event.clientX, event.clientY));
   }
 
   function onHtmlDragLeave(event: DragEvent<HTMLElement>) {
     if (![...event.dataTransfer.types].includes("Files")) return;
     event.preventDefault();
     dragDepth.current = Math.max(0, dragDepth.current - 1);
-    if (dragDepth.current === 0) setDragOver(false);
+    if (dragDepth.current === 0) {
+      setDragOver(false);
+      setDropTargetPane(null);
+      lastDropTargetRef.current = null;
+      lastHtmlDragPointRef.current = null;
+    }
   }
 
   async function onHtmlDrop(event: DragEvent<HTMLElement>) {
     event.preventDefault();
     dragDepth.current = 0;
     setDragOver(false);
+    const targetId = dropPaneId(event.clientX, event.clientY);
+    setDropTargetPane(null);
+    lastDropTargetRef.current = null;
+    lastHtmlDragPointRef.current = null;
     if (captureOpenRef.current) return;
     if ((event.dataTransfer.files?.length ?? 0) === 0) return;
+    if (targetId && targetId !== selectedIdRef.current) {
+      const pane = extraPaneRefs.current[targetId];
+      const slot = extraIdsRef.current.findIndex((id) => id === targetId);
+      if (slot >= 0) focusPaneSlot((slot + 1) as 1 | 2 | 3);
+      try {
+        if (pane) await pane.pasteFiles(Array.from(event.dataTransfer.files));
+      } catch (err) {
+        const raw = err instanceof Error ? err.message : String(err);
+        if (raw === "TOO_MANY") setError(t("ask.attachTooMany"));
+        else if (raw.startsWith("IMAGE_TOO_LARGE:")) setError(t("ask.attachImageTooLarge"));
+        else if (raw.startsWith("FILE_TOO_LARGE:")) setError(t("ask.attachFileTooLarge"));
+        else setError(raw);
+      }
+      return;
+    }
     try {
       const pending = await collectFromDataTransfer(event.dataTransfer, filesRef.current.length);
-      await receiveDropped(toChatAttachments(pending));
+      await receiveDropped(toChatAttachments(pending), targetId);
       revokeAll(pending);
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err);
@@ -2075,38 +2209,46 @@ export function MemoryPage() {
     }
   }
 
-  async function onMoveFile(fileId: string, memoryId: string) {
-    if (!selected || mutatingRef.current || memoryId === selected.id) return;
-    mutatingRef.current = true;
-    cancelQuietCommit();
-    markBusy(selected.id);
-    setError(null);
-    try {
-      await moveMemoryFile(fileId, memoryId);
-      const nextFiles = await listMemoryFiles(selected.id);
-      const nextBody = normalizeNoteBody(
-        removeFileFromBody(sanitizeNoteBody(bodyDraftRef.current), fileId),
-        nextFiles,
-      );
+  const moveChainRef = useRef(Promise.resolve());
+
+  async function refreshPaneAfterMove(memoryId: string, removedFileId?: string) {
+    if (memoryId === selectedIdRef.current) {
+      const nextFiles = await listMemoryFiles(memoryId);
+      const sourceBody = removedFileId
+        ? removeFileFromBody(sanitizeNoteBody(bodyDraftRef.current), removedFileId)
+        : sanitizeNoteBody(bodyDraftRef.current);
+      const nextBody = normalizeNoteBody(sourceBody, nextFiles);
       writeFiles(nextFiles);
       setFilesReady(true);
       writeBodyDraft(nextBody);
-      await enqueueBodyWrite(() => updateMemoryBody(selected.id, nextBody));
+      await enqueueBodyWrite(() => updateMemoryBody(memoryId, nextBody));
       lastSavedBodyRef.current = nextBody;
       setItems((prev) =>
-        prev.map((item) => (item.id === selected.id ? { ...item, body: nextBody } : item)),
+        prev.map((item) => (item.id === memoryId ? { ...item, body: nextBody } : item)),
       );
-      setLightboxIndex(null);
       setCanvasRev((value) => value + 1);
-      bumpMemory(selected.id);
-      bumpMemory(memoryId);
-      notifyMemoryChanged();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      mutatingRef.current = false;
-      markBusy(null);
+      return;
     }
+    await extraPaneRefs.current[memoryId]?.reload();
+  }
+
+  function onMoveFile(fileId: string, memoryId: string, fromId = selectedIdRef.current) {
+    if (!fromId || memoryId === fromId) return;
+    moveChainRef.current = moveChainRef.current
+      .then(async () => {
+        cancelQuietCommit();
+        setError(null);
+        await moveMemoryFile(fileId, memoryId);
+        await refreshPaneAfterMove(fromId, fileId);
+        await refreshPaneAfterMove(memoryId);
+        setLightboxIndex(null);
+        bumpMemory(fromId);
+        bumpMemory(memoryId);
+        notifyMemoryChanged();
+      })
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : String(err));
+      });
   }
 
   const extraOpen = extraIds.some(Boolean);
@@ -2185,6 +2327,12 @@ export function MemoryPage() {
           setDontAskSelectedDelete(false);
           setConfirm({ kind: "files", ids, memoryId: id });
         }}
+        onMoveFile={(fileId, memoryId) => {
+          onMoveFile(fileId, memoryId, id);
+        }}
+        onFileDragTarget={onFileDragTarget}
+        dropTarget={dropTargetId === id}
+        dropHint={dragOver && dropTargetId === id}
       />
     );
   }
@@ -2203,16 +2351,20 @@ export function MemoryPage() {
         {navHost
           ? createPortal(
               <aside className={`memory-side${folderDragFx ? " is-reordering" : ""}`}>
-          <input
+          <ClearableInput
+            wrapClassName={`memory-search-wrap${query.trim() ? " is-active" : ""}`}
             className="memory-search"
             type="search"
             value={query}
             disabled={Boolean(folderDragFx)}
             readOnly={Boolean(folderDragFx)}
             tabIndex={folderDragFx ? -1 : undefined}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={setQuery}
             placeholder={t("globalSearch.placeholder")}
-          />
+            aria-label={t("globalSearch.placeholder")}
+          >
+            <IconSearch className="memory-search-icon" />
+          </ClearableInput>
 
           {error && <p className="ask-error memory-side-error">{error}</p>}
 
@@ -2232,7 +2384,9 @@ export function MemoryPage() {
                         : ""
                     }`}
                     onClick={() => openSearchHit(hit)}
+                    title={hit.title}
                   >
+                    <span className="memory-nav-letter">{folderMark(hit.title)}</span>
                     <IconFolder />
                     <span className="memory-search-hit-copy">
                       <span className="memory-search-hit-title">{hit.title}</span>
@@ -2292,7 +2446,9 @@ export function MemoryPage() {
                           openFolderSolo(item.id);
                         }}
                         onContextMenu={(event) => onFolderContextMenu(item.id, event)}
+                        title={item.title}
                       >
+                        <span className="memory-nav-letter">{folderMark(item.title)}</span>
                         <IconFolder />
                         <span>{item.title}</span>
                       </button>
@@ -2318,7 +2474,9 @@ export function MemoryPage() {
         {folderDragFx
           ? createPortal(
               <div
-                className={`memory-nav-btn memory-nav-float${folderDragFx.active ? " is-active" : ""}`}
+                className={`memory-nav-btn memory-nav-float${folderDragFx.active ? " is-active" : ""}${
+                  folderDragFx.width <= 44 ? " is-compact-float" : ""
+                }`}
                 style={{
                   left: folderDragFx.left,
                   top: folderDragFx.top,
@@ -2331,6 +2489,7 @@ export function MemoryPage() {
                 }}
                 aria-hidden
               >
+                <span className="memory-nav-letter">{folderMark(folderDragFx.title)}</span>
                 <IconFolder />
                 <span>{folderDragFx.title}</span>
               </div>,
@@ -2339,7 +2498,7 @@ export function MemoryPage() {
           : null}
 
         <div
-          className={`memory-main${dragOver ? " is-dragover" : ""}${
+          className={`memory-main${
             splitPreview || extraOpen ? " is-split" : ""
           }${gridQuad ? " is-quad" : ""}${splitPreview ? " is-split-preview" : ""}${
             splitHot ? " is-split-hot" : ""
@@ -2356,8 +2515,11 @@ export function MemoryPage() {
           <div
             className={`memory-folder-pane memory-pane-main${
               focusSlot === 0 || !extraOpen ? " is-active" : ""
-            }${spanLeft ? " is-span" : ""}`}
+            }${spanLeft ? " is-span" : ""}${
+              dropTargetId && dropTargetId === selectedId ? " is-drop-target" : ""
+            }`}
             data-pane-slot="0"
+            data-memory-id={selectedId ?? ""}
             onPointerDown={() => focusPaneSlot(0)}
           >
           <FolderFind
@@ -2375,7 +2537,9 @@ export function MemoryPage() {
           {selected ? (
             <>
               <div className="memory-main-body">
-                {dragOver && <p className="memory-drop-hint">{t("memory.dropHint")}</p>}
+                {dragOver && dropTargetId === selectedId && (
+                  <p className="memory-drop-hint">{t("memory.dropHint")}</p>
+                )}
                 <NoteCanvas
                   key={`${selected.id}:${canvasRev}`}
                   entryId={selected.id}
@@ -2426,8 +2590,9 @@ export function MemoryPage() {
                   }}
                   onUndoPoint={() => pushBodyUndoRef.current()}
                   onMoveFile={(fileId, memoryId) => {
-                    void onMoveFile(fileId, memoryId);
+                    onMoveFile(fileId, memoryId, selectedId ?? "");
                   }}
+                  onFileDragTarget={onFileDragTarget}
                   onOpenFolder={(id) => openFolder(id)}
                 />
                 {backlinks.length > 0 && (

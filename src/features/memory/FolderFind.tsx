@@ -3,6 +3,7 @@ import type { StoredFileDto } from "../../shared/api/memory";
 import { takeModal, useModalPresence } from "../../shared/exclusiveModal";
 import { watchModKeys } from "../../shared/hotkey";
 import { useT } from "../../shared/i18n/useT";
+import { ClearableInput } from "../../shared/ui/ClearableInput";
 import { matchesAction } from "../../shared/shortcuts";
 import { searchFolder, type FolderHit } from "./searchHits";
 
@@ -103,13 +104,13 @@ export function FolderFind({ enabled, body, files, onFocusNode }: Props) {
 
   return (
     <div className="memory-folder-find" role="search" aria-label={t("folderFind.title")}>
-      <input
+      <ClearableInput
         ref={inputRef}
         className="memory-folder-find-input"
         value={query}
         placeholder={t("folderFind.placeholder")}
         aria-label={t("folderFind.title")}
-        onChange={(event) => setQuery(event.target.value)}
+        onChange={setQuery}
         onKeyDown={(event) => {
           if (event.key === "Escape") {
             event.preventDefault();
