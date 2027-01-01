@@ -1,6 +1,6 @@
 use rusqlite::{params, Connection, OptionalExtension};
 
-const LATEST: u32 = 6;
+const LATEST: u32 = 7;
 
 pub fn run(conn: &Connection) -> Result<(), rusqlite::Error> {
     conn.execute_batch(
@@ -22,6 +22,7 @@ pub fn run(conn: &Connection) -> Result<(), rusqlite::Error> {
             4 => migrate_v4(conn)?,
             5 => migrate_v5(conn)?,
             6 => migrate_v6(conn)?,
+            7 => migrate_v7(conn)?,
             _ => {}
         }
         set_version(conn, version)?;
@@ -163,6 +164,17 @@ fn migrate_v6(conn: &Connection) -> Result<(), rusqlite::Error> {
                OR (other.created_at = memory_items.created_at AND other.id > memory_items.id)
          )",
         [],
+    )?;
+    Ok(())
+}
+
+fn migrate_v7(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let _ = conn.execute(
+        "ALTER TABLE memory_items ADD COLUMN parent_id TEXT NOT NULL DEFAULT ''",
+        [],
+    );
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_memory_parent_id ON memory_items(parent_id);",
     )?;
     Ok(())
 }

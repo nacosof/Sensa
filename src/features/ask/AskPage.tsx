@@ -155,13 +155,13 @@ export function AskPage() {
   const recentGraphTags = recentTags(graphItems, 5);
   const defaultGraphTags = recentGraphTags.length > 0 ? recentGraphTags : graphTags.slice(0, 5);
   const visibleGraphTags = tagQuery.trim()
-    ? graphTags.filter((tag) => tagMatches(tag, tagQuery, t)).slice(0, 50)
+    ? graphTags.filter((tag) => tagMatches(tag, tagQuery)).slice(0, 50)
     : [...defaultGraphTags, ...selectedGraphTags.filter((tag) => !defaultGraphTags.includes(tag))];
   const graphLabel =
     graphSettings.mode === "overview"
       ? t("ask.graphOverview")
       : graphSettings.focusKind
-        ? tagLabel(graphSettings.focusKind, t)
+        ? tagLabel(graphSettings.focusKind)
         : t("ask.graphAll");
   const chatBusy = Boolean(activeChatId && pendingChatIds.includes(activeChatId));
 
@@ -1021,7 +1021,7 @@ export function AskPage() {
                               className={`ask-menu-item${selected ? " is-selected" : ""}`}
                               onClick={() => toggleGraphTag(kind)}
                             >
-                              {tagMark(kind, t)}
+                              {tagMark(kind)}
                             </button>
                           );
                         })}

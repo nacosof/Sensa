@@ -22,7 +22,7 @@ import {
 } from "../../shared/ui/icons";
 import { loadAudioSrc } from "./audioSrc";
 import { rememberAudioDuration } from "./audioMeta";
-import { readTrackVolume, writeTrackVolume } from "./audioVolume";
+import { readAudioVolume, writeAudioVolume } from "./audioVolume";
 
 export type AudioTrack = Pick<StoredFileDto, "id" | "name" | "mime" | "kind">;
 
@@ -32,7 +32,7 @@ type AudioPlayerValue = {
   playing: boolean;
   current: number;
   duration: number;
-  volumeOf: (fileId: string) => number;
+  volume: number;
   playTrack: (
     track: AudioTrack,
     playlist: AudioTrack[],
@@ -42,7 +42,7 @@ type AudioPlayerValue = {
   toggleTrack: (track: AudioTrack, playlist: AudioTrack[], memoryId: string) => Promise<void>;
   toggle: () => Promise<void>;
   seek: (time: number) => void;
-  setTrackVolume: (fileId: string, volume: number) => void;
+  setVolume: (volume: number) => void;
   syncPlaylist: (memoryId: string, playlist: AudioTrack[], ready: boolean) => void;
   dismiss: () => void;
   next: () => void;
@@ -94,23 +94,17 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   );
   const [current, setCurrent] = useState(() => audioHost.el?.currentTime || 0);
   const [duration, setDuration] = useState(() => audioHost.el?.duration || 0);
-  const [volumes, setVolumes] = useState<Record<string, number>>({});
+  const [volume, setVolumeState] = useState(readAudioVolume);
 
   if (typeof document !== "undefined" && !audioRef.current) {
     audioRef.current = getPlayerAudio();
   }
 
-  const volumeOf = useCallback(
-    (fileId: string) => volumes[fileId] ?? readTrackVolume(fileId),
-    [volumes],
-  );
-
-  const applyTrackVolume = useCallback((fileId: string) => {
+  const applyVolume = useCallback((next = readAudioVolume()) => {
     const audio = audioRef.current;
     if (!audio) return;
-    const volume = readTrackVolume(fileId);
-    audio.volume = volume;
-    audio.muted = volume <= 0;
+    audio.volume = next;
+    audio.muted = next <= 0;
   }, []);
 
   const releaseSrc = useCallback(() => {
@@ -131,14 +125,14 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       audioHost.objectUrl = loaded.objectUrl;
       pendingSeekRef.current = startAt > 0 ? startAt : null;
       audio.src = loaded.src;
-      applyTrackVolume(next.id);
+      applyVolume();
       trackRef.current = next;
       audioHost.track = next;
       setTrack(next);
       setCurrent(startAt);
       setDuration(0);
     },
-    [applyTrackVolume, releaseSrc],
+    [applyVolume, releaseSrc],
   );
 
   const playTrack = useCallback(
@@ -156,7 +150,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         audio.currentTime = startAt;
         setCurrent(startAt);
       }
-      applyTrackVolume(next.id);
+      applyVolume();
       try {
         await audio.play();
         setPlaying(true);
@@ -164,7 +158,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         setPlaying(false);
       }
     },
-    [applyTrackVolume, loadTrack],
+    [applyVolume, loadTrack],
   );
 
   const toggle = useCallback(async () => {
@@ -206,14 +200,14 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     setCurrent(time);
   }, []);
 
-  const setTrackVolume = useCallback(
-    (fileId: string, volume: number) => {
-      const clamped = Math.min(1, Math.max(0, volume));
-      writeTrackVolume(fileId, clamped);
-      setVolumes((prev) => ({ ...prev, [fileId]: clamped }));
-      if (trackRef.current?.id === fileId) applyTrackVolume(fileId);
+  const setVolume = useCallback(
+    (next: number) => {
+      const clamped = Math.min(1, Math.max(0, next));
+      writeAudioVolume(clamped);
+      setVolumeState(clamped);
+      applyVolume(clamped);
     },
-    [applyTrackVolume],
+    [applyVolume],
   );
 
   const playIndex = useCallback(
@@ -284,6 +278,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const audio = audioRef.current ?? getPlayerAudio();
     audioRef.current = audio;
+    applyVolume();
     const onTime = () => setCurrent(audio.currentTime || 0);
     const onMeta = () => {
       const nextDuration = audio.duration || 0;
@@ -328,7 +323,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       audio.removeEventListener("pause", onPause);
       audio.removeEventListener("ended", onEnded);
     };
-  }, [playIndex]);
+  }, [applyVolume, playIndex]);
 
   const value = useMemo(
     () => ({
@@ -337,12 +332,12 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       playing,
       current,
       duration,
-      volumeOf,
+      volume,
       playTrack,
       toggleTrack,
       toggle,
       seek,
-      setTrackVolume,
+      setVolume,
       syncPlaylist,
       dismiss,
       next,
@@ -354,12 +349,12 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       playing,
       current,
       duration,
-      volumeOf,
+      volume,
       playTrack,
       toggleTrack,
       toggle,
       seek,
-      setTrackVolume,
+      setVolume,
       syncPlaylist,
       dismiss,
       next,
@@ -408,8 +403,7 @@ export function NowPlaying() {
   const [volumeOpen, setVolumeOpen] = useState(false);
   const [volumeUp, setVolumeUp] = useState(false);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
-  const trackId = player.track?.id ?? "";
-  const volume = trackId ? player.volumeOf(trackId) : 1;
+  const volume = player.volume;
   const muted = volume <= 0;
 
   useLayoutEffect(() => {
@@ -453,8 +447,7 @@ export function NowPlaying() {
   if (!player.track) return null;
 
   function applyVolume(next: number) {
-    if (!trackId) return;
-    player.setTrackVolume(trackId, next);
+    player.setVolume(next);
   }
 
   function volumeFromPointer(clientY: number, track: HTMLElement) {

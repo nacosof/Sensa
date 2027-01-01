@@ -34,8 +34,19 @@ import { formatTagsInput, tagsText } from "../../shared/memoryTags";
 import { ConfirmDialog } from "../../shared/ui/ConfirmDialog";
 import { TagInput } from "../../shared/ui/TagInput";
 import { ClearableInput } from "../../shared/ui/ClearableInput";
-import { IconFolder, IconPlus, IconSearch } from "../../shared/ui/icons";
+import { IconChevron, IconFolder, IconPlus, IconSearch } from "../../shared/ui/icons";
 import { cssPointFromOsDrag, paneMemoryIdAtPoint } from "./paneHit";
+import {
+  flattenFolderTree,
+  folderAncestorIds,
+  folderParentId,
+  folderRoot,
+  itemsFromFolderOrder,
+  itemsWithSiblingOrder,
+  readCollapsedFolders,
+  visibleFolderRows,
+  writeCollapsedFolders,
+} from "./folderTree";
 import {
   collectFromDataTransfer,
   collectFromFileList,
@@ -165,7 +176,7 @@ function fileKind(file: StoredFileDto) {
 
 export function MemoryPage() {
   const t = useT();
-  const { open: captureOpen, memoryEpoch, lastCapturedId, bumpMemory } = useCaptureModal();
+  const { open: captureOpen, memoryEpoch, lastCapturedId, bumpMemory, openCapture } = useCaptureModal();
   const [params, setParams] = useSearchParams();
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<MemoryItem[]>([]);
@@ -187,6 +198,8 @@ export function MemoryPage() {
   const bodyDraftRef = useRef("");
   const filesRef = useRef<StoredFileDto[]>([]);
   const attachingRef = useRef(false);
+  const transferCountRef = useRef(0);
+  const [transferring, setTransferring] = useState(false);
   const [bodySourceId, setBodySourceId] = useState<string | null>(null);
   const [filesReady, setFilesReady] = useState(false);
   const [canvasRev, setCanvasRev] = useState(0);
@@ -295,6 +308,7 @@ export function MemoryPage() {
     id: string;
     value: string;
   } | null>(null);
+  const [collapsedFolders, setCollapsedFolders] = useState(readCollapsedFolders);
   const folderMenuRef = useRef<HTMLDivElement>(null);
   const folderNavRef = useRef<HTMLElement>(null);
   const [navHost, setNavHost] = useState<HTMLElement | null>(null);
@@ -439,6 +453,23 @@ export function MemoryPage() {
   }, [selectedId]);
 
   useEffect(() => {
+    const openIds = [selectedId, ...extraIds].filter((id): id is string => Boolean(id));
+    if (openIds.length === 0) return;
+    setCollapsedFolders((prev) => {
+      const next = new Set(prev);
+      let changed = false;
+      for (const id of openIds) {
+        for (const ancestor of folderAncestorIds(items, id)) {
+          if (next.delete(ancestor)) changed = true;
+        }
+      }
+      if (!changed) return prev;
+      writeCollapsedFolders(next);
+      return next;
+    });
+  }, [selectedId, extraIds, items]);
+
+  useEffect(() => {
     if (!extraIds.some(Boolean)) {
       setFocusSlot(0);
       return;
@@ -535,16 +566,12 @@ export function MemoryPage() {
     };
   }, [selectedId, selectedReady]);
 
-  const hits = useMemo(() => searchMemory(items, fileIndex, query, t), [items, fileIndex, query, t]);
+  const hits = useMemo(() => searchMemory(items, fileIndex, query), [items, fileIndex, query]);
   const searching = Boolean(query.trim());
-  const folderView = folderDragOrder
-    ? folderDragOrder.flatMap((id) => {
-        const item = items.find((entry) => entry.id === id);
-        return item ? [item] : [];
-      })
-    : items;
-  const pinnedVisible = folderView.filter((item) => item.pinned);
-  const restVisible = folderView.filter((item) => !item.pinned);
+  const folderSource = folderDragOrder ? itemsFromFolderOrder(items, folderDragOrder) : items;
+  const folderRows = visibleFolderRows(folderSource, new Set());
+  const pinnedVisible = folderRows.filter((row) => folderRoot(folderSource, row.item.id)?.pinned);
+  const restVisible = folderRows.filter((row) => !folderRoot(folderSource, row.item.id)?.pinned);
   const canReorderFolders = !searching;
 
   function openSearchHit(hit: SearchHit) {
@@ -642,6 +669,26 @@ export function MemoryPage() {
     } finally {
       markBusy(null);
     }
+  }
+
+  function beginTransfer() {
+    transferCountRef.current += 1;
+    setTransferring(true);
+  }
+
+  function endTransfer() {
+    transferCountRef.current = Math.max(0, transferCountRef.current - 1);
+    if (transferCountRef.current === 0) setTransferring(false);
+  }
+
+  function toggleFolderCollapsed(id: string) {
+    setCollapsedFolders((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      writeCollapsedFolders(next);
+      return next;
+    });
   }
 
   async function saveFolderEdit() {
@@ -853,6 +900,7 @@ export function MemoryPage() {
   }, [folderEdit, busyId]);
 
   useModalPresence("folderEdit", folderEdit != null, () => setFolderEdit(null), busyId != null);
+  useModalPresence("transfer", transferring, () => undefined, true);
 
   async function onToggleFolderPin(id: string) {
     const item = items.find((entry) => entry.id === id);
@@ -901,34 +949,27 @@ export function MemoryPage() {
   }
 
   function currentFolderIds() {
-    const current = itemsRef.current;
-    return [
-      ...current.filter((item) => item.pinned).map((item) => item.id),
-      ...current.filter((item) => !item.pinned).map((item) => item.id),
-    ];
+    return flattenFolderTree(itemsRef.current).map((item) => item.id);
   }
 
   async function persistFolderOrder(order: string[], dragId: string) {
     const current = itemsRef.current;
-    const pinnedSet = new Set(current.filter((item) => item.pinned).map((item) => item.id));
-    const pinned = order.filter((id) => pinnedSet.has(id));
-    const rest = order.filter((id) => !pinnedSet.has(id));
-    const currentPinned = current.filter((item) => item.pinned).map((item) => item.id);
-    const currentRest = current.filter((item) => !item.pinned).map((item) => item.id);
+    const pinned = order.filter((id) => folderRoot(current, id)?.pinned);
+    const rest = order.filter((id) => !folderRoot(current, id)?.pinned);
+    const currentFlat = flattenFolderTree(current);
+    const currentPinned = currentFlat.filter((item) => folderRoot(current, item.id)?.pinned).map((item) => item.id);
+    const currentRest = currentFlat.filter((item) => !folderRoot(current, item.id)?.pinned).map((item) => item.id);
     if (pinned.join("\0") === currentPinned.join("\0") && rest.join("\0") === currentRest.join("\0")) {
       return;
     }
-    const nextItems = order.flatMap((id) => {
-      const item = current.find((entry) => entry.id === id);
-      return item ? [item] : [];
-    });
+    const nextItems = itemsFromFolderOrder(current, order);
     setItems(nextItems);
     markBusy(dragId);
     setError(null);
     try {
       const list = await reorderMemory(pinned, rest);
       setItems(list);
-      bumpMemory(dragId);
+      bumpMemory();
       notifyMemoryChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -1074,9 +1115,13 @@ export function MemoryPage() {
     const nav = folderNavRef.current;
     const order = folderDragOrderRef.current;
     if (!nav || !order) return;
-    const slots = [...nav.querySelectorAll<HTMLElement>("[data-folder-slot]")].filter(
-      (slot) => (slot.dataset.pinned === "1") === drag.pinned,
-    );
+    const dragItem = itemsRef.current.find((entry) => entry.id === drag.id);
+    const parentId = dragItem ? folderParentId(dragItem) : "";
+    const slots = [...nav.querySelectorAll<HTMLElement>("[data-folder-slot]")].filter((slot) => {
+      if ((slot.dataset.parent ?? "") !== parentId) return false;
+      if (parentId) return true;
+      return (slot.dataset.pinned === "1") === drag.pinned;
+    });
     if (slots.length === 0) return;
     const rendered = slots.flatMap((slot) => (slot.dataset.folderSlot ? [slot.dataset.folderSlot] : []));
     const from = rendered.indexOf(drag.id);
@@ -1101,14 +1146,9 @@ export function MemoryPage() {
     const [moved] = nextGroup.splice(from, 1);
     if (!moved) return;
     nextGroup.splice(to, 0, moved);
-    const pinned = drag.pinned
-      ? nextGroup
-      : order.filter((id) => itemsRef.current.find((entry) => entry.id === id)?.pinned);
-    const rest = drag.pinned
-      ? order.filter((id) => !itemsRef.current.find((entry) => entry.id === id)?.pinned)
-      : nextGroup;
+    const nextItems = itemsWithSiblingOrder(itemsRef.current, parentId, nextGroup);
     folderReorderLockRef.current = true;
-    writeFolderDragOrder([...pinned, ...rest]);
+    writeFolderDragOrder(flattenFolderTree(nextItems).map((item) => item.id));
   }
 
   function folderDragCaptureTarget(id: string) {
@@ -1454,11 +1494,24 @@ export function MemoryPage() {
     setFolderMenu({ id, x: Math.max(pad, x), y: Math.max(pad, y) });
   }
 
+  function onNavContextMenu(event: ReactMouseEvent) {
+    if ((event.target as HTMLElement).closest("[data-folder-id], .memory-search-hit, .memory-nav-twist"))
+      return;
+    event.preventDefault();
+    const pad = 8;
+    const width = 200;
+    const height = 52;
+    const x = Math.min(event.clientX, window.innerWidth - width - pad);
+    const y = Math.min(event.clientY, window.innerHeight - height - pad);
+    setFolderMenu({ id: "", x: Math.max(pad, x), y: Math.max(pad, y) });
+  }
+
   async function attachToSelected(attachments: ChatAttachment[]) {
     const memoryId = selectedIdRef.current;
     if (!memoryId || attachingRef.current || mutatingRef.current || attachments.length === 0) return;
     attachingRef.current = true;
     mutatingRef.current = true;
+    beginTransfer();
     cancelQuietCommit();
     markBusy(memoryId);
     setError(null);
@@ -1505,6 +1558,7 @@ export function MemoryPage() {
     } finally {
       attachingRef.current = false;
       mutatingRef.current = false;
+      endTransfer();
       markBusy(null);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
@@ -1515,6 +1569,7 @@ export function MemoryPage() {
     if (!memoryId || attachingRef.current || mutatingRef.current || paths.length === 0) return;
     attachingRef.current = true;
     mutatingRef.current = true;
+    beginTransfer();
     cancelQuietCommit();
     markBusy(memoryId);
     setError(null);
@@ -1561,6 +1616,7 @@ export function MemoryPage() {
     } finally {
       attachingRef.current = false;
       mutatingRef.current = false;
+      endTransfer();
       markBusy(null);
     }
   }
@@ -1639,7 +1695,12 @@ export function MemoryPage() {
       if (!pane) return;
       const slot = extraIdsRef.current.findIndex((id) => id === targetId);
       if (slot >= 0) focusPaneSlot((slot + 1) as 1 | 2 | 3);
-      await pane.attachPaths(paths);
+      beginTransfer();
+      try {
+        await pane.attachPaths(paths);
+      } finally {
+        endTransfer();
+      }
       return;
     }
     if (!filesReadyRef.current) {
@@ -1652,6 +1713,7 @@ export function MemoryPage() {
   async function onAddFiles(list: FileList | File[] | null) {
     if (!selectedIdRef.current || attachingRef.current || !list || list.length === 0) return;
     let pending: PendingAttachment[] = [];
+    beginTransfer();
     try {
       pending = await collectFromFileList(list, filesRef.current.length);
       await attachToSelected(toChatAttachments(pending));
@@ -1663,6 +1725,7 @@ export function MemoryPage() {
       else setError(raw);
     } finally {
       revokeAll(pending);
+      endTransfer();
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
   }
@@ -1907,6 +1970,7 @@ export function MemoryPage() {
     lastHtmlDragPointRef.current = null;
     if (captureOpenRef.current) return;
     if ((event.dataTransfer.files?.length ?? 0) === 0) return;
+    beginTransfer();
     if (targetId && targetId !== selectedIdRef.current) {
       const pane = extraPaneRefs.current[targetId];
       const slot = extraIdsRef.current.findIndex((id) => id === targetId);
@@ -1919,6 +1983,8 @@ export function MemoryPage() {
         else if (raw.startsWith("IMAGE_TOO_LARGE:")) setError(t("ask.attachImageTooLarge"));
         else if (raw.startsWith("FILE_TOO_LARGE:")) setError(t("ask.attachFileTooLarge"));
         else setError(raw);
+      } finally {
+        endTransfer();
       }
       return;
     }
@@ -1932,6 +1998,8 @@ export function MemoryPage() {
       else if (raw.startsWith("IMAGE_TOO_LARGE:")) setError(t("ask.attachImageTooLarge"));
       else if (raw.startsWith("FILE_TOO_LARGE:")) setError(t("ask.attachFileTooLarge"));
       else setError(raw);
+    } finally {
+      endTransfer();
     }
   }
 
@@ -1989,7 +2057,10 @@ export function MemoryPage() {
         pasteStampRef.current = Date.now();
         if (pasteToSplit(target)) {
           const extraId = extraPasteId(target);
-          if (extraId) void extraPaneRefs.current[extraId]?.pasteFiles(list);
+          if (extraId) {
+            beginTransfer();
+            void extraPaneRefs.current[extraId]?.pasteFiles(list).finally(() => endTransfer());
+          }
           return;
         }
         void addFilesRef.current(list);
@@ -2374,6 +2445,7 @@ export function MemoryPage() {
             ref={folderNavRef}
             className={`memory-nav${folderDragFx ? " is-reordering" : ""}`}
             aria-label={t("memory.title")}
+            onContextMenu={onNavContextMenu}
           >
             {searching
               ? hits.map((hit) => (
@@ -2398,62 +2470,93 @@ export function MemoryPage() {
                     </span>
                   </button>
                 ))
-              : [...pinnedVisible, ...restVisible].map((item, index) => {
+              : (() => {
+                  const visibleNav = [...pinnedVisible, ...restVisible];
+                  const groups: (typeof visibleNav)[] = [];
+                  for (const row of visibleNav) {
+                    if (row.depth === 0 || groups.length === 0) groups.push([row]);
+                    else groups[groups.length - 1]!.push(row);
+                  }
+                  const renderSlot = (row: (typeof visibleNav)[number]) => {
+                  const item = row.item;
+                  const index = visibleNav.indexOf(row);
+                  const rootPinned = Boolean(folderRoot(folderSource, item.id)?.pinned);
+                  const collapsed = collapsedFolders.has(item.id);
                   const showSplit =
-                    pinnedVisible.length > 0 && restVisible.length > 0 && index === pinnedVisible.length;
+                    pinnedVisible.length > 0 &&
+                    restVisible.length > 0 &&
+                    index === pinnedVisible.length &&
+                    row.depth === 0;
                   const dragging = folderDragId === item.id && folderDragFx;
                   return (
                     <div
                       key={item.id}
-                      className="memory-nav-slot"
+                      className={`memory-nav-slot${row.hasChildren ? " has-children" : ""}${
+                        row.depth > 0 ? " is-nested" : ""
+                      }`}
                       data-folder-slot={item.id}
-                      data-pinned={item.pinned ? "1" : "0"}
+                      data-parent={folderParentId(item)}
+                      data-pinned={rootPinned ? "1" : "0"}
+                      style={{ paddingLeft: row.depth ? row.depth * 10 : undefined }}
                     >
                       {showSplit && <div className="memory-nav-split" data-folder-split="" />}
-                      <button
-                        type="button"
-                        className={`memory-nav-btn${
-                          item.id === selectedId || extraIds.includes(item.id) ? " is-active" : ""
-                        }${dragging ? " is-dragging" : ""}`}
-                        data-folder-id={item.id}
-                        data-pinned={item.pinned ? "1" : "0"}
-                        onPointerDown={(event) => {
-                          if (!canReorderFolders || event.button !== 0 || folderDragRef.current?.dropping)
-                            return;
-                          try {
-                            event.currentTarget.setPointerCapture(event.pointerId);
-                          } catch {
-                            folderNavRef.current?.setPointerCapture(event.pointerId);
-                          }
-                          folderDragRef.current = {
-                            id: item.id,
-                            x: event.clientX,
-                            y: event.clientY,
-                            moved: false,
-                            dropping: false,
-                            pinned: Boolean(item.pinned),
-                            pointerId: event.pointerId,
-                            grabOffsetX: 0,
-                            grabOffsetY: 0,
-                            height: 0,
-                            left: 0,
-                            width: 0,
-                          };
-                        }}
-                        onClick={() => {
-                          if (suppressFolderClickRef.current) {
-                            suppressFolderClickRef.current = false;
-                            return;
-                          }
-                          openFolderSolo(item.id);
-                        }}
-                        onContextMenu={(event) => onFolderContextMenu(item.id, event)}
-                        title={item.title}
-                      >
-                        <span className="memory-nav-letter">{folderMark(item.title)}</span>
-                        <IconFolder />
-                        <span>{item.title}</span>
-                      </button>
+                      <div className="memory-nav-row">
+                        <button
+                          type="button"
+                          className={`memory-nav-btn${
+                            item.id === selectedId || extraIds.includes(item.id) ? " is-active" : ""
+                          } is-tight${dragging ? " is-dragging" : ""}`}
+                          data-folder-id={item.id}
+                          data-pinned={rootPinned ? "1" : "0"}
+                          onPointerDown={(event) => {
+                            if (!canReorderFolders || event.button !== 0 || folderDragRef.current?.dropping)
+                              return;
+                            try {
+                              event.currentTarget.setPointerCapture(event.pointerId);
+                            } catch {
+                              folderNavRef.current?.setPointerCapture(event.pointerId);
+                            }
+                            folderDragRef.current = {
+                              id: item.id,
+                              x: event.clientX,
+                              y: event.clientY,
+                              moved: false,
+                              dropping: false,
+                              pinned: rootPinned,
+                              pointerId: event.pointerId,
+                              grabOffsetX: 0,
+                              grabOffsetY: 0,
+                              height: 0,
+                              left: 0,
+                              width: 0,
+                            };
+                          }}
+                          onClick={() => {
+                            if (suppressFolderClickRef.current) {
+                              suppressFolderClickRef.current = false;
+                              return;
+                            }
+                            openFolderSolo(item.id);
+                          }}
+                          onContextMenu={(event) => onFolderContextMenu(item.id, event)}
+                          title={item.title}
+                        >
+                          <span className="memory-nav-letter">{folderMark(item.title)}</span>
+                          <IconFolder />
+                          <span>{item.title}</span>
+                        </button>
+                        {row.hasChildren ? (
+                          <button
+                            type="button"
+                            className={`memory-nav-twist${collapsed ? "" : " is-open"}`}
+                            aria-label={collapsed ? t("memory.expandFolder") : t("memory.collapseFolder")}
+                            title={collapsed ? t("memory.expandFolder") : t("memory.collapseFolder")}
+                            onClick={() => toggleFolderCollapsed(item.id)}
+                          >
+                            <IconChevron />
+                          </button>
+                        ) : null}
+                      </div>
                       {dragging ? (
                         <div
                           className="memory-nav-ghost"
@@ -2463,7 +2566,43 @@ export function MemoryPage() {
                       ) : null}
                     </div>
                   );
-                })}
+                  };
+                  const renderBranch = (rows: typeof visibleNav, depth: number) => {
+                    const nodes = [];
+                    let i = 0;
+                    while (i < rows.length) {
+                      const row = rows[i]!;
+                      if (row.depth !== depth) {
+                        i += 1;
+                        continue;
+                      }
+                      nodes.push(renderSlot(row));
+                      let end = i + 1;
+                      while (end < rows.length && rows[end]!.depth > depth) end += 1;
+                      if (row.hasChildren) {
+                        const shut = collapsedFolders.has(row.item.id);
+                        nodes.push(
+                          <div
+                            key={`${row.item.id}-kids`}
+                            className={`memory-nav-children${shut ? " is-collapsed" : ""}`}
+                            inert={shut || undefined}
+                          >
+                            <div className="memory-nav-children-inner">
+                              {renderBranch(rows.slice(i + 1, end), depth + 1)}
+                            </div>
+                          </div>,
+                        );
+                      }
+                      i = end;
+                    }
+                    return nodes;
+                  };
+                  return groups.map((group) => (
+                    <div key={group[0]!.item.id} className="memory-nav-group">
+                      {renderBranch(group, 0)}
+                    </div>
+                  ));
+                })()}
             {!error && (searching ? hits.length === 0 : items.length === 0) && (
               <p className="empty">{searching ? t("memory.searchEmpty") : t("memory.empty")}</p>
             )}
@@ -2655,6 +2794,8 @@ export function MemoryPage() {
           style={{ left: folderMenu.x, top: folderMenu.y }}
           role="menu"
         >
+          {folderMenu.id ? (
+            <>
           <button
             type="button"
             className="memory-file-menu-item"
@@ -2688,13 +2829,27 @@ export function MemoryPage() {
             className="memory-file-menu-item"
             role="menuitem"
             onClick={() => {
-              void onToggleFolderPin(folderMenu.id);
+              const id = folderMenu.id;
+              setFolderMenu(null);
+              openCapture(id);
             }}
           >
-            {items.find((entry) => entry.id === folderMenu.id)?.pinned
-              ? t("memory.unpinFolder")
-              : t("memory.pinFolder")}
+            {t("memory.createInside")}
           </button>
+          {!folderParentId(items.find((entry) => entry.id === folderMenu.id) ?? { id: "", kind: "", title: "", body: "", createdAt: "", related: "", tags: "" }) ? (
+            <button
+              type="button"
+              className="memory-file-menu-item"
+              role="menuitem"
+              onClick={() => {
+                void onToggleFolderPin(folderMenu.id);
+              }}
+            >
+              {items.find((entry) => entry.id === folderMenu.id)?.pinned
+                ? t("memory.unpinFolder")
+                : t("memory.pinFolder")}
+            </button>
+          ) : null}
           <button
             type="button"
             className="memory-file-menu-item is-danger"
@@ -2707,6 +2862,38 @@ export function MemoryPage() {
           >
             {t("memory.deleteFolder")}
           </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="memory-file-menu-item"
+              role="menuitem"
+              onClick={() => {
+                setFolderMenu(null);
+                openCapture();
+              }}
+            >
+              {t("nav.add")}
+            </button>
+          )}
+        </div>
+      )}
+
+      {transferring && (
+        <div className="confirm-overlay" role="presentation">
+          <div className="confirm-backdrop" />
+          <div
+            className="confirm-modal memory-transfer-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="memory-transfer-title"
+          >
+            <h2 id="memory-transfer-title">{t("memory.transferring")}</h2>
+            <p>{t("memory.transferringHint")}</p>
+            <div className="memory-transfer-track" aria-hidden>
+              <span />
+            </div>
+          </div>
         </div>
       )}
 
@@ -2766,7 +2953,7 @@ export function MemoryPage() {
               >
                 {t("memory.cancel")}
               </button>
-              <button type="submit" className="confirm-btn is-primary" disabled={busyId != null}>
+              <button type="submit" className="confirm-btn" disabled={busyId != null}>
                 {t("memory.save")}
               </button>
             </div>

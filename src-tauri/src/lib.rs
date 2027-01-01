@@ -6,7 +6,7 @@ mod state;
 use application::commands::{
     add_memory, ask_memory, attach_memory_files, attach_memory_paths, capture_memory, chat_memory, clear_provider,
     copy_memory_files,
-    clear_storage_settings, convert_audio_path, convert_document_path, convert_image_bytes, convert_image_path, convert_video_path, create_chat,
+    clear_storage_settings, convert_audio_path, convert_document_path, convert_image_bytes, convert_image_path, convert_video_path, create_chat, create_memory_folder,
     delete_chat, delete_memory, delete_memory_file, delete_memory_files, detach_memory_files,
     get_active_provider, get_chat_messages, get_memory, get_settings, get_storage_location,
     get_storage_settings, list_chats, list_memory, list_memory_file_index, list_memory_files, list_provider_catalog,
@@ -86,6 +86,7 @@ pub fn run() {
             list_memory,
             list_timeline,
             add_memory,
+            create_memory_folder,
             capture_memory,
             get_memory,
             delete_memory,

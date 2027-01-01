@@ -9,6 +9,7 @@ export type MemoryItem = {
   deletedAt?: string;
   pinned?: boolean;
   sortOrder?: number;
+  parentId?: string;
 };
 
 export type AskResult = {

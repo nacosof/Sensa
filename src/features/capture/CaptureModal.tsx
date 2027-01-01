@@ -30,7 +30,7 @@ import { useCaptureModal } from "./CaptureModalContext";
 
 export function CaptureModal() {
   const t = useT();
-  const { open, closeCapture, bumpMemory } = useCaptureModal();
+  const { open, parentId, closeCapture, bumpMemory } = useCaptureModal();
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [tags, setTags] = useState("");
@@ -229,6 +229,7 @@ export function CaptureModal() {
         title: title.trim() || null,
         tags: tags.trim() || null,
         attachments: toChatAttachments(attachments),
+        parentId,
       });
       bumpMemory(savedItem.id);
       notifyMemoryChanged();

@@ -150,6 +150,10 @@ export type MessageKey =
   | "memory.tags"
   | "memory.pinFolder"
   | "memory.unpinFolder"
+  | "memory.createInside"
+  | "memory.newFolder"
+  | "memory.expandFolder"
+  | "memory.collapseFolder"
   | "memory.backlinks"
   | "quickOpen.title"
   | "quickOpen.placeholder"
@@ -178,6 +182,8 @@ export type MessageKey =
   | "memory.tagsPlaceholder"
   | "memory.dropNeedFolder"
   | "memory.dropHint"
+  | "memory.transferring"
+  | "memory.transferringHint"
   | "memory.resizePhoto"
   | "kind.idea"
   | "kind.chat"
@@ -437,7 +443,7 @@ const ru: Record<MessageKey, string> = {
   "memory.noteHint": "Текст, ссылки, мысли…",
   "memory.openFile": "Открыть",
   "memory.removeFile": "Удалить",
-  "memory.confirmDelete": "Папка и всё содержимое исчезнут без восстановления.",
+  "memory.confirmDelete": "Папка, вложенные папки и всё содержимое исчезнут без восстановления.",
   "memory.confirmDeleteTitle": "Удалить папку?",
   "memory.confirmRemoveFile": "Файл будет удалён из этой записи.",
   "memory.confirmRemoveFileTitle": "Удалить файл?",
@@ -463,6 +469,10 @@ const ru: Record<MessageKey, string> = {
   "memory.tags": "Теги",
   "memory.pinFolder": "Закрепить",
   "memory.unpinFolder": "Открепить",
+  "memory.createInside": "Папка внутри",
+  "memory.newFolder": "Новая папка",
+  "memory.expandFolder": "Раскрыть",
+  "memory.collapseFolder": "Скрыть",
   "memory.backlinks": "На эту папку ссылаются",
   "quickOpen.title": "Перейти к папке",
   "quickOpen.placeholder": "Название папки…",
@@ -491,6 +501,8 @@ const ru: Record<MessageKey, string> = {
   "memory.tagsPlaceholder": "#фотки #отдых",
   "memory.dropNeedFolder": "Сначала выбери папку слева.",
   "memory.dropHint": "Отпусти файлы в эту папку",
+  "memory.transferring": "Переносим",
+  "memory.transferringHint": "Копируем файлы в папку",
   "memory.resizePhoto": "Изменить размер",
   "kind.idea": "Идея",
   "kind.chat": "Переписка",
@@ -751,7 +763,7 @@ const en: Record<MessageKey, string> = {
   "memory.noteHint": "Text, links, thoughts…",
   "memory.openFile": "Open",
   "memory.removeFile": "Delete",
-  "memory.confirmDelete": "The folder and all its contents will be removed.",
+  "memory.confirmDelete": "The folder, nested folders, and all contents will be removed.",
   "memory.confirmDeleteTitle": "Delete folder?",
   "memory.confirmRemoveFile": "The file will be removed from this entry.",
   "memory.confirmRemoveFileTitle": "Delete file?",
@@ -777,6 +789,10 @@ const en: Record<MessageKey, string> = {
   "memory.tags": "Tags",
   "memory.pinFolder": "Pin",
   "memory.unpinFolder": "Unpin",
+  "memory.createInside": "Folder inside",
+  "memory.newFolder": "New folder",
+  "memory.expandFolder": "Expand",
+  "memory.collapseFolder": "Collapse",
   "memory.backlinks": "Linked from",
   "quickOpen.title": "Go to folder",
   "quickOpen.placeholder": "Folder name…",
@@ -805,6 +821,8 @@ const en: Record<MessageKey, string> = {
   "memory.tagsPlaceholder": "#photos #vacation",
   "memory.dropNeedFolder": "Pick a folder on the left first.",
   "memory.dropHint": "Drop files into this folder",
+  "memory.transferring": "Transferring",
+  "memory.transferringHint": "Copying files into the folder",
   "memory.resizePhoto": "Resize",
   "kind.idea": "Idea",
   "kind.chat": "Chat",

@@ -18,8 +18,6 @@ import {
   IconPause,
   IconPlay,
   IconTrash,
-  IconVolume,
-  IconVolumeMute,
 } from "../../shared/ui/icons";
 import { canvasTextParts, findFolderByTitle, shortenUrl } from "./folderLinks";
 import { FolderLinkPreview, useFolderLinkPreview } from "./FolderLinkPreview";
@@ -1859,7 +1857,7 @@ export function NoteCanvas({
     }
     const target = event.target as HTMLElement;
     if (node.type === "text") {
-      if (activeTextId === node.id && target.closest('[contenteditable="true"]')) return;
+      if (activeTextId === node.id) return;
       event.preventDefault();
       window.getSelection()?.removeAllRanges();
       if (activeTextId !== node.id) {
@@ -2488,16 +2486,11 @@ function AudioCard({
   memoryId: string;
 }) {
   const player = useAudioPlayer();
-  const volumeWrapRef = useRef<HTMLDivElement>(null);
   const [metaDuration, setMetaDuration] = useState(() => peekAudioDuration(file.id));
-  const [volumeOpen, setVolumeOpen] = useState(false);
-  const [volumeBelow, setVolumeBelow] = useState(false);
   const active = player.track?.id === file.id;
   const playing = active && player.playing;
   const current = active ? player.current : 0;
   const duration = active && player.duration > 0 ? player.duration : metaDuration;
-  const volume = player.volumeOf(file.id);
-  const muted = volume <= 0;
 
   useEffect(() => {
     if (active && player.duration > 0) {
@@ -2520,45 +2513,6 @@ function AudioCard({
     };
   }, [active, file.id, file.mime, player.duration, player.playing]);
 
-  useLayoutEffect(() => {
-    if (!volumeOpen) return;
-    function placeVolume() {
-      const wrap = volumeWrapRef.current;
-      if (!wrap) return;
-      const rect = wrap.getBoundingClientRect();
-      const scroller = wrap.closest(".memory-main-body");
-      const clipTop =
-        scroller instanceof HTMLElement ? scroller.getBoundingClientRect().top : 44;
-      const limit = Math.max(clipTop, 40);
-      setVolumeBelow(rect.top - 104 < limit);
-    }
-    placeVolume();
-    const scroller = volumeWrapRef.current?.closest(".memory-main-body");
-    window.addEventListener("resize", placeVolume);
-    scroller?.addEventListener("scroll", placeVolume, { passive: true });
-    return () => {
-      window.removeEventListener("resize", placeVolume);
-      scroller?.removeEventListener("scroll", placeVolume);
-    };
-  }, [volumeOpen]);
-
-  useEffect(() => {
-    if (!volumeOpen) return;
-    function onDown(event: MouseEvent) {
-      if (volumeWrapRef.current?.contains(event.target as Node)) return;
-      setVolumeOpen(false);
-    }
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") setVolumeOpen(false);
-    }
-    window.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [volumeOpen]);
-
   async function togglePlay(event: ReactMouseEvent) {
     event.preventDefault();
     event.stopPropagation();
@@ -2574,40 +2528,9 @@ function AudioCard({
     void player.playTrack(file, playlist, memoryId, next);
   }
 
-  function applyVolume(next: number) {
-    player.setTrackVolume(file.id, next);
-  }
-
-  function volumeFromPointer(clientY: number, track: HTMLElement) {
-    const rect = track.getBoundingClientRect();
-    if (rect.height <= 0) return;
-    applyVolume(1 - (clientY - rect.top) / rect.height);
-  }
-
-  function onVolumePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
-    event.preventDefault();
-    event.stopPropagation();
-    const trackEl = event.currentTarget;
-    trackEl.setPointerCapture(event.pointerId);
-    volumeFromPointer(event.clientY, trackEl);
-  }
-
-  function onVolumePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
-    if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
-    volumeFromPointer(event.clientY, event.currentTarget);
-  }
-
-  function toggleVolumeOpen(event: ReactMouseEvent) {
-    event.preventDefault();
-    event.stopPropagation();
-    setVolumeOpen((open) => !open);
-  }
-
   function stopNodeDrag(event: { stopPropagation: () => void }) {
     event.stopPropagation();
   }
-
-  const shownVolume = muted ? 0 : volume;
 
   return (
     <div className="memory-audio-card">
@@ -2637,55 +2560,6 @@ function AudioCard({
       <span className="memory-audio-time">
         {formatAudioTime(current)} / {formatAudioTime(duration)}
       </span>
-      <div
-        ref={volumeWrapRef}
-        className={`memory-audio-volume${volumeOpen ? " is-open" : ""}`}
-        onPointerDown={stopNodeDrag}
-      >
-        {volumeOpen ? (
-          <div className={`memory-audio-volume-pop${volumeBelow ? " is-below" : ""}`}>
-            <div
-              className="memory-audio-volume-track"
-              role="slider"
-              aria-orientation="vertical"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.round(shownVolume * 100)}
-              tabIndex={0}
-              onPointerDown={onVolumePointerDown}
-              onPointerMove={onVolumePointerMove}
-              onKeyDown={(event) => {
-                if (event.key === "ArrowUp") {
-                  event.preventDefault();
-                  applyVolume(shownVolume + 0.05);
-                }
-                if (event.key === "ArrowDown") {
-                  event.preventDefault();
-                  applyVolume(shownVolume - 0.05);
-                }
-              }}
-            >
-              <div
-                className="memory-audio-volume-fill"
-                style={{ height: `${shownVolume * 100}%` }}
-              />
-              <div
-                className="memory-audio-volume-thumb"
-                style={{ bottom: `${shownVolume * 100}%` }}
-              />
-            </div>
-          </div>
-        ) : null}
-        <button
-          type="button"
-          className="memory-audio-mute"
-          aria-label="Volume"
-          aria-expanded={volumeOpen}
-          onClick={toggleVolumeOpen}
-        >
-          {muted || volume === 0 ? <IconVolumeMute /> : <IconVolume />}
-        </button>
-      </div>
     </div>
   );
 }

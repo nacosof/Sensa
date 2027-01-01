@@ -1,16 +1,4 @@
 import type { MemoryItem } from "./api/types";
-import type { MessageKey } from "./i18n/messages";
-
-const KNOWN_TAGS: Record<string, MessageKey> = {
-  idea: "kind.idea",
-  chat: "kind.chat",
-  doc: "kind.doc",
-  link: "kind.link",
-  note: "kind.note",
-  voice: "kind.voice",
-  photo: "kind.photo",
-  vault: "kind.vault",
-};
 
 const KNOWN_ORDER = ["note", "chat", "idea", "doc", "link", "voice", "photo", "vault"];
 
@@ -85,10 +73,10 @@ export function recentTags(
   return tags;
 }
 
-export function tagMatches(tag: string, query: string, t: (key: MessageKey) => string) {
+export function tagMatches(tag: string, query: string) {
   const needle = query.trim().toLowerCase().replace(/^#+/, "");
   if (!needle) return true;
-  return tag.includes(needle) || tagLabel(tag, t).toLowerCase().includes(needle);
+  return tag.includes(needle);
 }
 
 export function collectTags(items: Array<Pick<MemoryItem, "kind" | "tags">>): string[] {
@@ -111,13 +99,12 @@ export function collectTags(items: Array<Pick<MemoryItem, "kind" | "tags">>): st
   });
 }
 
-export function tagLabel(tag: string, t: (key: MessageKey) => string) {
-  const key = KNOWN_TAGS[tag];
-  return key ? t(key) : tag;
+export function tagLabel(tag: string) {
+  return tag;
 }
 
-export function tagMark(tag: string, t: (key: MessageKey) => string) {
-  return `#${tagLabel(tag, t)}`;
+export function tagMark(tag: string) {
+  return `#${tag}`;
 }
 
 export function tagsText(item: Pick<MemoryItem, "kind" | "tags">) {

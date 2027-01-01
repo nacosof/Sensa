@@ -4,6 +4,7 @@ import { takeModal, useModalPresence } from "../../shared/exclusiveModal";
 import { watchModKeys } from "../../shared/hotkey";
 import { useT } from "../../shared/i18n/useT";
 import { ClearableInput } from "../../shared/ui/ClearableInput";
+import { IconDelete } from "../../shared/ui/IconDelete";
 import { matchesAction } from "../../shared/shortcuts";
 import { searchFolder, type FolderHit } from "./searchHits";
 
@@ -155,15 +156,12 @@ export function FolderFind({ enabled, body, files, onFocusNode }: Props) {
       >
         ↓
       </button>
-      <button
-        type="button"
-        className="memory-folder-find-nav"
+      <IconDelete
+        className="is-neutral"
         aria-label={t("settings.close")}
         title={t("settings.close")}
         onClick={close}
-      >
-        ×
-      </button>
+      />
     </div>
   );
 }

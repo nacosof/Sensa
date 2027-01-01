@@ -1,25 +1,19 @@
 const KEY = "mmc.audio.volume";
 
-function readStore(): Record<string, number> {
+export function readAudioVolume() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as Record<string, number>;
-    if (!parsed || typeof parsed !== "object") return {};
-    return parsed;
+    if (!raw) return 1;
+    const parsed = JSON.parse(raw) as unknown;
+    if (typeof parsed === "number" && Number.isFinite(parsed)) {
+      return Math.min(1, Math.max(0, parsed));
+    }
+    return 1;
   } catch {
-    return {};
+    return 1;
   }
 }
 
-export function readTrackVolume(fileId: string) {
-  const value = readStore()[fileId];
-  if (typeof value !== "number" || !Number.isFinite(value)) return 1;
-  return Math.min(1, Math.max(0, value));
-}
-
-export function writeTrackVolume(fileId: string, volume: number) {
-  const store = readStore();
-  store[fileId] = Math.min(1, Math.max(0, volume));
-  localStorage.setItem(KEY, JSON.stringify(store));
+export function writeAudioVolume(volume: number) {
+  localStorage.setItem(KEY, JSON.stringify(Math.min(1, Math.max(0, volume))));
 }

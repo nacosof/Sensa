@@ -1,7 +1,6 @@
 import type { MemoryFileIndexItem, StoredFileDto } from "../../shared/api/memory";
 import type { MemoryItem } from "../../shared/api/types";
-import { itemTags, tagLabel } from "../../shared/memoryTags";
-import type { useT } from "../../shared/i18n/useT";
+import { itemTags } from "../../shared/memoryTags";
 import { loadCanvas } from "./noteBlocks";
 
 export type SearchHitKind = "folder" | "tag" | "text" | "file";
@@ -28,7 +27,6 @@ export function searchMemory(
   items: MemoryItem[],
   files: MemoryFileIndexItem[],
   query: string,
-  t: ReturnType<typeof useT>,
 ): SearchHit[] {
   const q = query.trim().toLowerCase();
   if (!q) return [];
@@ -48,14 +46,14 @@ export function searchMemory(
     }
     const tags = itemTags(item);
     const matchedTag = tags.find(
-      (tag) => tag.includes(tagQuery) || tagLabel(tag, t).toLowerCase().includes(tagQuery),
+      (tag) => tag.includes(tagQuery),
     );
     if (matchedTag && (q.startsWith("#") || matchedTag.includes(tagQuery))) {
       hits.push({
         key: `tag:${item.id}:${matchedTag}`,
         memoryId: item.id,
         kind: "tag",
-        title: `#${tagLabel(matchedTag, t)}`,
+        title: `#${matchedTag}`,
         detail: item.title,
       });
     }

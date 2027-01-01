@@ -41,6 +41,10 @@ export function renameMemory(id: string, title: string) {
   return invoke<MemoryItem>("rename_memory", { id, title });
 }
 
+export function createMemoryFolder(parentId: string, title: string) {
+  return invoke<MemoryItem>("create_memory_folder", { parentId, title });
+}
+
 export function updateMemoryBody(id: string, body: string) {
   return invoke<MemoryItem>("update_memory_body", { id, body });
 }
@@ -183,6 +187,7 @@ export function captureMemory(input: {
   kind?: string | null;
   tags?: string | null;
   attachments?: ChatAttachment[];
+  parentId?: string | null;
 }) {
   return invoke<MemoryItem>("capture_memory", {
     input: {
@@ -191,6 +196,7 @@ export function captureMemory(input: {
       kind: input.kind ?? null,
       tags: input.tags ?? null,
       attachments: input.attachments ?? [],
+      parentId: input.parentId ?? null,
     },
   });
 }

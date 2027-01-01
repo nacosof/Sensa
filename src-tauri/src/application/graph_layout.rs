@@ -88,20 +88,6 @@ fn item_visible(item: &MemoryItem, kinds: &[String]) -> bool {
     !visible_tags(item, kinds).is_empty()
 }
 
-fn cluster_title(tag: &str) -> String {
-    match tag {
-        "note" => "Заметки".into(),
-        "chat" => "Чаты".into(),
-        "idea" => "Идеи".into(),
-        "doc" => "Документы".into(),
-        "link" => "Ссылки".into(),
-        "voice" => "Голос".into(),
-        "photo" => "Фото".into(),
-        "vault" => "Мультипапки".into(),
-        other => other.to_string(),
-    }
-}
-
 fn cluster_id(index: usize) -> i32 {
     CLUSTER_BASE - index as i32
 }
@@ -158,7 +144,7 @@ fn build_overview(items: &[MemoryItem], kinds: &[String]) -> MemoryGraphDto {
         bodies.push(Body {
             id: cluster_id(i),
             tag: tag.clone(),
-            title: cluster_title(tag),
+            title: tag.clone(),
             x: mid + angle.cos() * dist,
             y: mid + angle.sin() * dist,
             vx: 0.0,

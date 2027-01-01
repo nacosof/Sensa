@@ -3,21 +3,21 @@ use chrono::Utc;
 use rusqlite::{params, Connection};
 use std::collections::HashMap;
 
-fn next_sort_order(conn: &Connection, pinned: bool) -> Result<i64, rusqlite::Error> {
+fn next_sort_order(conn: &Connection, pinned: bool, parent_id: &str) -> Result<i64, rusqlite::Error> {
     conn.query_row(
         "SELECT COALESCE(MIN(sort_order), 1) - 1
          FROM memory_items
-         WHERE pinned = ?1 AND trim(deleted_at) = ''",
-        params![if pinned { 1 } else { 0 }],
+         WHERE pinned = ?1 AND parent_id = ?2 AND trim(deleted_at) = ''",
+        params![if pinned { 1 } else { 0 }, parent_id],
         |row| row.get(0),
     )
 }
 
 pub fn insert_item(conn: &Connection, item: &MemoryItem) -> Result<(), rusqlite::Error> {
-    let sort_order = next_sort_order(conn, false)?;
+    let sort_order = next_sort_order(conn, false, &item.parent_id)?;
     conn.execute(
-        "INSERT INTO memory_items (id, kind, title, body, created_at, related, tags, updated_at, pinned, sort_order)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9)",
+        "INSERT INTO memory_items (id, kind, title, body, created_at, related, tags, updated_at, pinned, sort_order, parent_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, ?10)",
         params![
             item.id,
             item.kind,
@@ -27,7 +27,8 @@ pub fn insert_item(conn: &Connection, item: &MemoryItem) -> Result<(), rusqlite:
             item.related,
             item.tags,
             item.created_at,
-            sort_order
+            sort_order,
+            item.parent_id
         ],
     )?;
     Ok(())
@@ -35,8 +36,8 @@ pub fn insert_item(conn: &Connection, item: &MemoryItem) -> Result<(), rusqlite:
 
 pub fn upsert_item(conn: &Connection, item: &MemoryItem, updated_at: &str) -> Result<(), rusqlite::Error> {
     conn.execute(
-        "INSERT INTO memory_items (id, kind, title, body, created_at, related, tags, deleted_at, updated_at, pinned, sort_order)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+        "INSERT INTO memory_items (id, kind, title, body, created_at, related, tags, deleted_at, updated_at, pinned, sort_order, parent_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
          ON CONFLICT(id) DO UPDATE SET
            kind = excluded.kind,
            title = excluded.title,
@@ -47,7 +48,8 @@ pub fn upsert_item(conn: &Connection, item: &MemoryItem, updated_at: &str) -> Re
            deleted_at = excluded.deleted_at,
            updated_at = excluded.updated_at,
            pinned = excluded.pinned,
-           sort_order = excluded.sort_order",
+           sort_order = excluded.sort_order,
+           parent_id = excluded.parent_id",
         params![
             item.id,
             item.kind,
@@ -59,7 +61,8 @@ pub fn upsert_item(conn: &Connection, item: &MemoryItem, updated_at: &str) -> Re
             item.deleted_at,
             updated_at,
             if item.pinned { 1 } else { 0 },
-            item.sort_order
+            item.sort_order,
+            item.parent_id
         ],
     )?;
     Ok(())
@@ -67,11 +70,11 @@ pub fn upsert_item(conn: &Connection, item: &MemoryItem, updated_at: &str) -> Re
 
 pub fn list_item_stamps(conn: &Connection) -> Result<Vec<(MemoryItem, String)>, rusqlite::Error> {
     let mut stmt = conn.prepare(
-        "SELECT id, kind, title, body, created_at, related, tags, deleted_at, pinned, sort_order, updated_at
+        "SELECT id, kind, title, body, created_at, related, tags, deleted_at, pinned, sort_order, parent_id, updated_at
          FROM memory_items",
     )?;
     let rows = stmt
-        .query_map([], |row| Ok((map_item(row)?, row.get::<_, String>(10)?)))?
+        .query_map([], |row| Ok((map_item(row)?, row.get::<_, String>(11)?)))?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
 }
@@ -101,11 +104,11 @@ fn list_items_filtered(
     include_deleted: bool,
 ) -> Result<Vec<MemoryItem>, rusqlite::Error> {
     let sql = if include_deleted {
-        "SELECT id, kind, title, body, created_at, related, tags, deleted_at, pinned, sort_order
+        "SELECT id, kind, title, body, created_at, related, tags, deleted_at, pinned, sort_order, parent_id
          FROM memory_items
          ORDER BY created_at DESC"
     } else {
-        "SELECT id, kind, title, body, created_at, related, tags, deleted_at, pinned, sort_order
+        "SELECT id, kind, title, body, created_at, related, tags, deleted_at, pinned, sort_order, parent_id
          FROM memory_items
          WHERE trim(deleted_at) = ''
          ORDER BY pinned DESC, sort_order ASC, created_at DESC"
@@ -222,7 +225,7 @@ fn plain_body(body: &str) -> String {
 
 pub fn get_item(conn: &Connection, id: &str) -> Result<Option<MemoryItem>, rusqlite::Error> {
     let mut stmt = conn.prepare(
-        "SELECT id, kind, title, body, created_at, related, tags, deleted_at, pinned, sort_order
+        "SELECT id, kind, title, body, created_at, related, tags, deleted_at, pinned, sort_order, parent_id
          FROM memory_items WHERE id = ?1 AND trim(deleted_at) = ''",
     )?;
     let mut rows = stmt.query(params![id])?;
@@ -273,7 +276,7 @@ pub fn update_item_tags(conn: &Connection, id: &str, tags: &str) -> Result<(), r
 }
 
 pub fn set_item_pinned(conn: &Connection, id: &str, pinned: bool) -> Result<(), rusqlite::Error> {
-    let sort_order = next_sort_order(conn, pinned)?;
+    let sort_order = next_sort_order(conn, pinned, "")?;
     conn.execute(
         "UPDATE memory_items SET pinned = ?1, sort_order = ?2 WHERE id = ?3",
         params![if pinned { 1 } else { 0 }, sort_order, id],
@@ -308,7 +311,11 @@ pub fn reorder_items(
     let tx = conn.unchecked_transaction()?;
     for (index, id) in pinned.iter().enumerate() {
         tx.execute(
-            "UPDATE memory_items SET pinned = 1, sort_order = ?1, updated_at = ?2 WHERE id = ?3",
+            "UPDATE memory_items
+             SET pinned = CASE WHEN trim(parent_id) = '' THEN 1 ELSE 0 END,
+                 sort_order = ?1,
+                 updated_at = ?2
+             WHERE id = ?3",
             params![index as i64, Utc::now().to_rfc3339(), id],
         )?;
     }
@@ -334,5 +341,14 @@ fn map_item(row: &rusqlite::Row<'_>) -> Result<MemoryItem, rusqlite::Error> {
         deleted_at: row.get(7)?,
         pinned: row.get::<_, i64>(8)? != 0,
         sort_order: row.get(9)?,
+        parent_id: row.get(10)?,
     })
+}
+
+pub fn list_child_ids(conn: &Connection, parent_id: &str) -> Result<Vec<String>, rusqlite::Error> {
+    let mut stmt = conn.prepare(
+        "SELECT id FROM memory_items WHERE parent_id = ?1 AND trim(deleted_at) = ''",
+    )?;
+    let rows = stmt.query_map(params![parent_id], |row| row.get(0))?;
+    rows.collect()
 }

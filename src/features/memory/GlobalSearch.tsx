@@ -88,7 +88,7 @@ export function GlobalSearch() {
     };
   }, [open]);
 
-  const hits = useMemo(() => searchMemory(items, files, query, t), [items, files, query, t]);
+  const hits = useMemo(() => searchMemory(items, files, query), [items, files, query]);
 
   useEffect(() => {
     setActive(0);

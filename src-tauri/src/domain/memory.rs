@@ -17,6 +17,8 @@ pub struct MemoryItem {
     pub pinned: bool,
     #[serde(default)]
     pub sort_order: i64,
+    #[serde(default)]
+    pub parent_id: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -42,6 +44,8 @@ pub struct CaptureMemoryInput {
     pub tags: Option<String>,
     #[serde(default)]
     pub attachments: Vec<ChatAttachment>,
+    #[serde(default)]
+    pub parent_id: Option<String>,
 }
 
 pub fn normalize_tags(raw: &str) -> String {

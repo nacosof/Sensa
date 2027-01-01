@@ -171,6 +171,48 @@ fn open_local_path(path: &PathBuf) -> Result<(), String> {
     }
 }
 
+fn collect_folder_ids(conn: &rusqlite::Connection, id: &str) -> Result<Vec<String>, String> {
+    let mut ids = vec![id.to_string()];
+    let mut index = 0;
+    while index < ids.len() {
+        let children = sqlite::list_child_ids(conn, &ids[index]).map_err(|e| e.to_string())?;
+        ids.extend(children);
+        index += 1;
+    }
+    Ok(ids)
+}
+
+fn delete_folder_record(
+    conn: &rusqlite::Connection,
+    id: &str,
+    deleted_at: &str,
+) -> Result<Vec<String>, String> {
+    let files = sqlite::list_files_for_memory(conn, id).map_err(|e| e.to_string())?;
+    sqlite::remember_deleted(conn, "item", id, deleted_at).map_err(|e| e.to_string())?;
+    for file in &files {
+        sqlite::remember_deleted(conn, "file", &file.id, deleted_at).map_err(|e| e.to_string())?;
+    }
+    let mut rel_paths = files
+        .iter()
+        .flat_map(|file| [file.rel_path.clone(), file.remote_path.clone()])
+        .filter(|path| !path.is_empty())
+        .collect::<Vec<_>>();
+    let undo_files = sqlite::list_undo_files_for_memory(conn, id).map_err(|e| e.to_string())?;
+    for (file_id, rel_path, remote_path) in undo_files {
+        sqlite::remember_deleted(conn, "file", &file_id, deleted_at).map_err(|e| e.to_string())?;
+        sqlite::delete_file(conn, &file_id).map_err(|e| e.to_string())?;
+        if !rel_path.is_empty() {
+            rel_paths.push(rel_path);
+        }
+        if !remote_path.is_empty() {
+            rel_paths.push(remote_path);
+        }
+    }
+    sqlite::delete_files_for_memory(conn, id).map_err(|e| e.to_string())?;
+    sqlite::mark_item_deleted(conn, id, deleted_at).map_err(|e| e.to_string())?;
+    Ok(rel_paths)
+}
+
 #[tauri::command]
 pub async fn delete_memory(state: State<'_, AppState>, id: String) -> Result<(), String> {
     let rel_paths = {
@@ -181,31 +223,12 @@ pub async fn delete_memory(state: State<'_, AppState>, id: String) -> Result<(),
         {
             return Err("Запись не найдена.".into());
         }
-        let files = sqlite::list_files_for_memory(&conn, &id).map_err(|e| e.to_string())?;
         let deleted_at = chrono::Utc::now().to_rfc3339();
-        sqlite::remember_deleted(&conn, "item", &id, &deleted_at).map_err(|e| e.to_string())?;
-        for file in &files {
-            sqlite::remember_deleted(&conn, "file", &file.id, &deleted_at).map_err(|e| e.to_string())?;
+        let ids = collect_folder_ids(&conn, &id)?;
+        let mut rel_paths = Vec::new();
+        for folder_id in ids {
+            rel_paths.extend(delete_folder_record(&conn, &folder_id, &deleted_at)?);
         }
-        let mut rel_paths = files
-            .iter()
-            .flat_map(|file| [file.rel_path.clone(), file.remote_path.clone()])
-            .filter(|path| !path.is_empty())
-            .collect::<Vec<_>>();
-        let undo_files = sqlite::list_undo_files_for_memory(&conn, &id).map_err(|e| e.to_string())?;
-        for (file_id, rel_path, remote_path) in undo_files {
-            sqlite::remember_deleted(&conn, "file", &file_id, &deleted_at)
-                .map_err(|e| e.to_string())?;
-            sqlite::delete_file(&conn, &file_id).map_err(|e| e.to_string())?;
-            if !rel_path.is_empty() {
-                rel_paths.push(rel_path);
-            }
-            if !remote_path.is_empty() {
-                rel_paths.push(remote_path);
-            }
-        }
-        sqlite::delete_files_for_memory(&conn, &id).map_err(|e| e.to_string())?;
-        sqlite::mark_item_deleted(&conn, &id, &deleted_at).map_err(|e| e.to_string())?;
         rel_paths
     };
     for rel in rel_paths {
@@ -229,9 +252,49 @@ pub async fn add_memory(state: State<'_, AppState>, item: NewMemoryItem) -> Resu
         deleted_at: String::new(),
         pinned: false,
         sort_order: 0,
+        parent_id: String::new(),
     };
     {
         let conn = state.db.lock().map_err(|e| e.to_string())?;
+        sqlite::insert_item(&conn, &memory).map_err(|e| e.to_string())?;
+    }
+    storage::sync_if_enabled(state.inner()).await;
+    Ok(memory)
+}
+
+#[tauri::command]
+pub async fn create_memory_folder(
+    state: State<'_, AppState>,
+    parent_id: String,
+    title: String,
+) -> Result<MemoryItem, String> {
+    let title = title.trim().to_string();
+    if title.is_empty() {
+        return Err("Название не может быть пустым.".into());
+    }
+    let title: String = title.chars().take(96).collect();
+    let parent_id = parent_id.trim().to_string();
+    let memory = MemoryItem {
+        id: uuid::Uuid::new_v4().to_string(),
+        kind: "vault".into(),
+        title,
+        body: String::new(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+        related: String::new(),
+        tags: String::new(),
+        deleted_at: String::new(),
+        pinned: false,
+        sort_order: 0,
+        parent_id: parent_id.clone(),
+    };
+    {
+        let conn = state.db.lock().map_err(|e| e.to_string())?;
+        if sqlite::get_item(&conn, &parent_id)
+            .map_err(|e| e.to_string())?
+            .is_none()
+        {
+            return Err("Запись не найдена.".into());
+        }
         sqlite::insert_item(&conn, &memory).map_err(|e| e.to_string())?;
     }
     storage::sync_if_enabled(state.inner()).await;
@@ -298,11 +361,11 @@ pub async fn set_memory_pinned(
 ) -> Result<MemoryItem, String> {
     let item = {
         let conn = state.db.lock().map_err(|e| e.to_string())?;
-        if sqlite::get_item(&conn, &id)
+        let current = sqlite::get_item(&conn, &id)
             .map_err(|e| e.to_string())?
-            .is_none()
-        {
-            return Err("Запись не найдена.".into());
+            .ok_or_else(|| "Запись не найдена.".to_string())?;
+        if !current.parent_id.trim().is_empty() {
+            return Err("Вложенную папку нельзя закрепить.".into());
         }
         sqlite::set_item_pinned(&conn, &id, pinned).map_err(|e| e.to_string())?;
         sqlite::get_item(&conn, &id)

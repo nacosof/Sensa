@@ -43,6 +43,23 @@ pub async fn capture_memory(
         .or_else(|| forced_kind.clone())
         .unwrap_or(heuristic_kind);
 
+    let parent_id = input
+        .parent_id
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+
+    if !parent_id.is_empty() {
+        let conn = state.db.lock().map_err(|e| e.to_string())?;
+        if sqlite::get_item(&conn, &parent_id)
+            .map_err(|e| e.to_string())?
+            .is_none()
+        {
+            return Err("Запись не найдена.".into());
+        }
+    }
+
     let mut stored_files = Vec::with_capacity(input.attachments.len());
     for item in &input.attachments {
         stored_files.push(storage::store_attachment(state.inner(), item).await?);
@@ -59,6 +76,7 @@ pub async fn capture_memory(
         deleted_at: String::new(),
         pinned: false,
         sort_order: 0,
+        parent_id: parent_id.clone(),
     };
 
     {

@@ -20,7 +20,7 @@ pub use file_repo::{
     set_file_memory_id, set_file_remote_path, update_file_rel_path, upsert_memory_file,
 };
 pub use memory_repo::{
-    get_item, insert_item, list_history_items, list_item_stamps, list_items, mark_item_deleted,
+    get_item, insert_item, list_child_ids, list_history_items, list_item_stamps, list_items, mark_item_deleted,
     rename_item, reorder_items, search_history_items, set_item_pinned, update_item_body,
     update_item_tags, upsert_item,
 };

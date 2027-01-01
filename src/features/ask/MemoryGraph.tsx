@@ -378,7 +378,7 @@ export function MemoryGraph({ dimmed = false, settings, onOpenCluster }: Props) 
         if (focusSet && !showLabels && !inFocus) continue;
         const text =
           item.node.cluster && item.node.count
-            ? `${item.node.title} · ${item.node.count}`
+            ? `${item.node.kind} · ${item.node.count}`
             : item.node.title;
         const boxW = text.length * charW + 10 * dpr;
         const boxH = fontPx + 5 * dpr;

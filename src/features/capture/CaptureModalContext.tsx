@@ -10,7 +10,8 @@ import { takeModal } from "../../shared/exclusiveModal";
 
 type CaptureModalContextValue = {
   open: boolean;
-  openCapture: () => void;
+  parentId: string | null;
+  openCapture: (parentId?: string | null) => void;
   closeCapture: () => void;
   memoryEpoch: number;
   lastCapturedId: string | null;
@@ -21,14 +22,20 @@ const CaptureModalContext = createContext<CaptureModalContextValue | null>(null)
 
 export function CaptureModalProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
+  const [parentId, setParentId] = useState<string | null>(null);
   const [memoryEpoch, setMemoryEpoch] = useState(0);
   const [lastCapturedId, setLastCapturedId] = useState<string | null>(null);
 
-  const openCapture = useCallback(() => {
+  const openCapture = useCallback((nextParentId?: string | null) => {
     if (!takeModal("capture")) return;
+    const trimmed = nextParentId?.trim() ?? "";
+    setParentId(trimmed || null);
     setOpen(true);
   }, []);
-  const closeCapture = useCallback(() => setOpen(false), []);
+  const closeCapture = useCallback(() => {
+    setOpen(false);
+    setParentId(null);
+  }, []);
   const bumpMemory = useCallback((id?: string | null) => {
     setLastCapturedId(id ?? null);
     setMemoryEpoch((value) => value + 1);
@@ -37,13 +44,14 @@ export function CaptureModalProvider({ children }: { children: ReactNode }) {
   const value = useMemo(
     () => ({
       open,
+      parentId,
       openCapture,
       closeCapture,
       memoryEpoch,
       lastCapturedId,
       bumpMemory,
     }),
-    [open, openCapture, closeCapture, memoryEpoch, lastCapturedId, bumpMemory],
+    [open, parentId, openCapture, closeCapture, memoryEpoch, lastCapturedId, bumpMemory],
   );
 
   return <CaptureModalContext.Provider value={value}>{children}</CaptureModalContext.Provider>;

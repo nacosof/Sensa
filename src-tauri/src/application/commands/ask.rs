@@ -1108,6 +1108,7 @@ mod tests {
             deleted_at: String::new(),
             pinned: false,
             sort_order: 0,
+            parent_id: String::new(),
         }
     }
 

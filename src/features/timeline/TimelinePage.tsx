@@ -172,8 +172,8 @@ export function TimelinePage() {
                     </div>
                     <div className="kind">
                       {deleted
-                        ? `${tags.map((tag) => tagMark(tag, t)).join(", ")} · ${t("timeline.deleted")}`
-                        : tags.map((tag) => tagMark(tag, t)).join(", ")}
+                        ? `${tags.map((tag) => tagMark(tag)).join(", ")} · ${t("timeline.deleted")}`
+                        : tags.map((tag) => tagMark(tag)).join(", ")}
                     </div>
                     {previews[item.id] ? (
                       <img className="tl-photo" src={previews[item.id]} alt={item.title} />
