@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import {
   GRAPH_POOL,
   memoryGraph,
@@ -8,6 +14,7 @@ import {
 } from "../../shared/api/graph";
 import { usePreferences } from "../../shared/preferences/PreferencesProvider";
 import type { ThemeId } from "../../shared/preferences/types";
+import { useT } from "../../shared/i18n/useT";
 import { useCaptureModal } from "../capture/CaptureModalContext";
 import type { GraphSettings } from "./graphSettings";
 
@@ -113,14 +120,35 @@ type Props = {
   dimmed?: boolean;
   settings: GraphSettings;
   onOpenCluster?: (kind: GraphKind) => void;
+  onOpenFolder?: (itemId: string) => void;
+  onFocusFolder?: (itemId: string) => void;
 };
 
-export function MemoryGraph({ dimmed = false, settings, onOpenCluster }: Props) {
+type FolderMenu = {
+  x: number;
+  y: number;
+  itemId: string;
+};
+
+export function MemoryGraph({
+  dimmed = false,
+  settings,
+  onOpenCluster,
+  onOpenFolder,
+  onFocusFolder,
+}: Props) {
+  const t = useT();
   const { theme } = usePreferences();
   const { memoryEpoch } = useCaptureModal();
   const [ready, setReady] = useState(false);
+  const [menu, setMenu] = useState<FolderMenu | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const onOpenClusterRef = useRef(onOpenCluster);
+  const onOpenFolderRef = useRef(onOpenFolder);
+  const onFocusFolderRef = useRef(onFocusFolder);
   onOpenClusterRef.current = onOpenCluster;
+  onOpenFolderRef.current = onOpenFolder;
+  onFocusFolderRef.current = onFocusFolder;
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const nodesRef = useRef<MutableNode[]>([]);
@@ -134,8 +162,11 @@ export function MemoryGraph({ dimmed = false, settings, onOpenCluster }: Props) 
   const dimmedRef = useRef(dimmed);
   const themeRef = useRef(theme);
   themeRef.current = theme;
+  const modeRef = useRef(settings.mode);
+  modeRef.current = settings.mode;
   const dragId = useRef<number | null>(null);
   const dragMoved = useRef(false);
+  const lastClickRef = useRef<{ id: number; at: number } | null>(null);
   const panRef = useRef<{ x: number; y: number; cx: number; cy: number } | null>(null);
   const paintRaf = useRef(0);
   const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
@@ -162,6 +193,7 @@ export function MemoryGraph({ dimmed = false, settings, onOpenCluster }: Props) 
       kinds: settings.kinds,
       limit: settings.limit,
       focusKind: settings.mode === "network" ? settings.focusKind : null,
+      focusItemId: settings.mode === "local" ? settings.focusItemId : null,
       pool: GRAPH_POOL,
     })
       .then((graph) => {
@@ -218,7 +250,14 @@ export function MemoryGraph({ dimmed = false, settings, onOpenCluster }: Props) 
     return () => {
       alive = false;
     };
-  }, [settings.mode, settings.limit, settings.focusKind, settings.kinds.join("|"), memoryEpoch]);
+  }, [
+    settings.mode,
+    settings.limit,
+    settings.focusKind,
+    settings.focusItemId,
+    settings.kinds.join("|"),
+    memoryEpoch,
+  ]);
 
   const paint = () => {
     const canvas = canvasRef.current;
@@ -361,7 +400,10 @@ export function MemoryGraph({ dimmed = false, settings, onOpenCluster }: Props) 
     }
 
     if (labelItems.length > 0) {
-      const fontPx = Math.max(10, Math.round(11.5 * dpr));
+      const fontPx =
+        modeRef.current === "overview"
+          ? Math.max(8, Math.round(9 * dpr))
+          : Math.max(10, Math.round(11.5 * dpr));
       ctx.font = `${fontPx}px "Segoe UI", sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
@@ -495,8 +537,19 @@ export function MemoryGraph({ dimmed = false, settings, onOpenCluster }: Props) 
     return best;
   }
 
+  function openFolder(itemId: string) {
+    setMenu(null);
+    onOpenFolderRef.current?.(itemId);
+  }
+
+  function openLocalGraph(itemId: string) {
+    setMenu(null);
+    onFocusFolderRef.current?.(itemId);
+  }
+
   function onPointerDown(event: ReactPointerEvent<HTMLCanvasElement>) {
-    if (dimmed || !ready) return;
+    if (dimmed || !ready || event.button !== 0) return;
+    setMenu(null);
     const hit = hitTest(event.clientX, event.clientY);
     event.currentTarget.setPointerCapture(event.pointerId);
     dragMoved.current = false;
@@ -571,8 +624,25 @@ export function MemoryGraph({ dimmed = false, settings, onOpenCluster }: Props) 
     if (id !== null && !moved) {
       const node = byIdRef.current.get(id);
       if (node?.cluster) {
+        lastClickRef.current = null;
         onOpenClusterRef.current?.(node.kind);
+      } else if (node?.itemId) {
+        const now = Date.now();
+        const last = lastClickRef.current;
+        if (last && last.id === id && now - last.at < 400) {
+          lastClickRef.current = null;
+          openFolder(node.itemId);
+          return;
+        }
+        lastClickRef.current = { id, at: now };
+        if (settings.mode === "local") {
+          onFocusFolderRef.current?.(node.itemId);
+        } else {
+          focusedRef.current = focusedRef.current === id ? null : id;
+          paintNow();
+        }
       } else {
+        lastClickRef.current = null;
         focusedRef.current = focusedRef.current === id ? null : id;
         paintNow();
       }
@@ -590,15 +660,73 @@ export function MemoryGraph({ dimmed = false, settings, onOpenCluster }: Props) 
     }
   }
 
+  function onContextMenu(event: ReactMouseEvent<HTMLCanvasElement>) {
+    event.preventDefault();
+    if (dimmed || !ready) return;
+    const hit = hitTest(event.clientX, event.clientY);
+    if (!hit?.itemId) {
+      setMenu(null);
+      return;
+    }
+    focusedRef.current = hit.id;
+    paintNow();
+    setMenu({ x: event.clientX, y: event.clientY, itemId: hit.itemId });
+  }
+
+  useEffect(() => {
+    if (!menu) return;
+    function onPointerDown(event: MouseEvent) {
+      if (menuRef.current?.contains(event.target as Node)) return;
+      setMenu(null);
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setMenu(null);
+    }
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [menu]);
+
   return (
-    <canvas
-      ref={canvasRef}
-      className={`memory-graph memory-graph-canvas${dimmed ? " is-dim" : ""}`}
-      aria-hidden="true"
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
-    />
+    <>
+      <canvas
+        ref={canvasRef}
+        className={`memory-graph memory-graph-canvas${dimmed ? " is-dim" : ""}`}
+        aria-hidden="true"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+        onContextMenu={onContextMenu}
+      />
+      {menu ? (
+        <div
+          ref={menuRef}
+          className="memory-file-menu"
+          style={{ left: menu.x, top: menu.y }}
+          role="menu"
+        >
+          <button
+            type="button"
+            className="memory-file-menu-item"
+            role="menuitem"
+            onClick={() => openFolder(menu.itemId)}
+          >
+            {t("ask.openFolderInMenu")}
+          </button>
+          <button
+            type="button"
+            className="memory-file-menu-item"
+            role="menuitem"
+            onClick={() => openLocalGraph(menu.itemId)}
+          >
+            {t("ask.openLocalGraph")}
+          </button>
+        </div>
+      ) : null}
+    </>
   );
 }

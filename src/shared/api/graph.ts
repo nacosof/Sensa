@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 export type GraphKind = string;
 
-export type GraphMode = "overview" | "network";
+export type GraphMode = "overview" | "network" | "local";
 
 export const GRAPH_POOL = 30_000;
 export const GRAPH_NETWORK_LIMIT = 1_500;
@@ -18,6 +18,7 @@ export type GraphNodeDto = {
   degree: number;
   cluster?: boolean;
   count?: number;
+  itemId?: string;
 };
 
 export type GraphLinkDto = {
@@ -39,6 +40,7 @@ export type GraphQuery = {
   kinds?: GraphKind[] | null;
   limit?: number | null;
   focusKind?: GraphKind | null;
+  focusItemId?: string | null;
   pool?: number | null;
 };
 

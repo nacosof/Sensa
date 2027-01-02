@@ -10,11 +10,11 @@ A short guide to the main screens and the actions that are easy to miss. The sho
 
 **Save** on the left, or `Ctrl+N`, opens a new entry. You can set a title, text, tags, and attach files right away. An empty folder can be saved too.
 
-Right-click empty space in the folder list to open Save. **Create inside** on a folder makes the new entry a subfolder.
+Right-click empty space in the folder list to open Save. Right-click a folder and choose **Create subfolder** to save a new entry inside it.
 
 ## Memory
 
-Folders are listed on the left. Nested folders expand with the arrow on the right of the row. Drag a folder to move it up or down among folders at the same level. Use **Create inside** to make a subfolder. A root folder can be pinned from its menu.
+Folders are listed on the left. If you open **Memory** without choosing a folder, the list appears on the left and the previous screen stays on the right. Nested folders expand with the arrow on the right of the row. Drag a folder to move it up or down among folders at the same level. To make a subfolder, right-click a folder and choose **Create subfolder**. A root folder can be pinned from its menu.
 
 Inside a folder is a canvas for text, photos, music, video, and files. You can drag them around and change their size.
 
@@ -43,7 +43,10 @@ Music keeps playing if you leave the folder. A mini player appears at the top ri
 
 - **Overview** groups folders by tag. The number next to a tag is how many folders use it.
 - **All** shows the folders themselves and the links between them.
-- **Tags** can keep only the labels you want on the graph.
+- **Local** puts one folder in the center and shows its neighbors: links, parent, and subfolders. It uses the last opened folder, or the first folder in the list if none was opened. Switch folders with **Folder**, or click a neighbor.
+- **Tags** and **Folder** first show up to 50 items. If there are more, **Load more** appears at the bottom.
+- One click on a folder in **Overview** or **All** selects it and highlights neighbors. On the local graph, a click moves the center to that folder.
+- Double-click opens the folder in Memory. Right-click offers **Open folder** and **Open folder local graph**.
 
 **Chat** answers from your memory. You can attach files. Answers need your own API key in settings.
 

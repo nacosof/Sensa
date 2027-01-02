@@ -20,7 +20,7 @@ import {
 import { GRAPH_ALL_LIMIT } from "../../shared/api/graph";
 import type { AskResult, ChatMessage, ChatSession, MemoryItem } from "../../shared/api/types";
 import { useT } from "../../shared/i18n/useT";
-import { collectTags, recentTags, tagLabel, tagMark, tagMatches, tagsText } from "../../shared/memoryTags";
+import { collectTags, tagLabel, tagMark, tagMatches, tagsText } from "../../shared/memoryTags";
 import { ClearableInput } from "../../shared/ui/ClearableInput";
 import { IconDelete } from "../../shared/ui/IconDelete";
 import { IconArrowUp, IconChevron, IconPaperclip, IconPlus } from "../../shared/ui/icons";
@@ -49,7 +49,9 @@ import {
 import { MemoryGraph } from "./MemoryGraph";
 
 type Mode = "search" | "chat";
-type MenuId = "model" | "mode" | "chats" | "graph" | "graphKinds" | null;
+type MenuId = "model" | "mode" | "chats" | "graph" | "graphKinds" | "graphFolder" | null;
+
+const LIST_PAGE = 50;
 
 const ACTIVE_CHAT_KEY = "mmc.activeChatId";
 const SEARCH_RESULT_KEY = "mmc.askSearchResult";
@@ -112,6 +114,9 @@ export function AskPage() {
   const [dragOver, setDragOver] = useState(false);
   const [openMenu, setOpenMenu] = useState<MenuId>(null);
   const [tagQuery, setTagQuery] = useState("");
+  const [folderQuery, setFolderQuery] = useState("");
+  const [tagLimit, setTagLimit] = useState(LIST_PAGE);
+  const [folderLimit, setFolderLimit] = useState(LIST_PAGE);
   const [leavingChatId, setLeavingChatId] = useState<string | null>(null);
   const [graphSettings, setGraphSettings] = useState<GraphSettings>(() => loadGraphSettings());
   const [graphItems, setGraphItems] = useState<MemoryItem[]>([]);
@@ -119,6 +124,7 @@ export function AskPage() {
   const chatRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const tagSearchRef = useRef<HTMLInputElement>(null);
+  const folderSearchRef = useRef<HTMLInputElement>(null);
   const dragDepth = useRef(0);
   const attachmentsRef = useRef(attachments);
   const modeRef = useRef(mode);
@@ -151,23 +157,35 @@ export function AskPage() {
     return tags.length > 0 ? tags : ALL_KINDS;
   }, [graphItems]);
   const graphShowsAll = showsAllTags(graphSettings.kinds);
-  const selectedGraphTags = graphShowsAll ? [] : graphSettings.kinds.filter((tag) => graphTags.includes(tag));
-  const recentGraphTags = recentTags(graphItems, 5);
-  const defaultGraphTags = recentGraphTags.length > 0 ? recentGraphTags : graphTags.slice(0, 5);
-  const visibleGraphTags = tagQuery.trim()
-    ? graphTags.filter((tag) => tagMatches(tag, tagQuery)).slice(0, 50)
-    : [...defaultGraphTags, ...selectedGraphTags.filter((tag) => !defaultGraphTags.includes(tag))];
+  const matchedGraphTags = tagQuery.trim()
+    ? graphTags.filter((tag) => tagMatches(tag, tagQuery))
+    : graphTags;
+  const visibleGraphTags = matchedGraphTags.slice(0, tagLimit);
+  const localFolderTitle =
+    graphItems.find((item) => item.id === graphSettings.focusItemId)?.title ?? "";
+  const matchedGraphFolders = folderQuery.trim()
+    ? graphItems.filter((item) => item.title.toLowerCase().includes(folderQuery.trim().toLowerCase()))
+    : graphItems;
+  const visibleGraphFolders = matchedGraphFolders.slice(0, folderLimit);
   const graphLabel =
     graphSettings.mode === "overview"
       ? t("ask.graphOverview")
-      : graphSettings.focusKind
-        ? tagLabel(graphSettings.focusKind)
-        : t("ask.graphAll");
+      : graphSettings.mode === "local"
+        ? t("ask.graphLocal")
+        : graphSettings.focusKind
+          ? tagLabel(graphSettings.focusKind)
+          : t("ask.graphAll");
   const chatBusy = Boolean(activeChatId && pendingChatIds.includes(activeChatId));
 
   function updateGraphSettings(next: GraphSettings) {
     setGraphSettings(next);
     saveGraphSettings(next);
+  }
+
+  function localFocusId(prefer?: string | null) {
+    const last = prefer || graphSettings.focusItemId || localStorage.getItem("mmc.memory.lastId");
+    if (last && graphItems.some((item) => item.id === last)) return last;
+    return graphItems[0]?.id ?? null;
   }
   const canSend =
     mode === "search"
@@ -234,10 +252,29 @@ export function AskPage() {
   useEffect(() => {
     if (openMenu !== "graphKinds") {
       setTagQuery("");
-      return;
+    } else {
+      tagSearchRef.current?.focus();
     }
-    tagSearchRef.current?.focus();
+    if (openMenu !== "graphFolder") {
+      setFolderQuery("");
+    } else {
+      folderSearchRef.current?.focus();
+    }
   }, [openMenu]);
+
+  useEffect(() => {
+    setTagLimit(LIST_PAGE);
+  }, [tagQuery, openMenu]);
+
+  useEffect(() => {
+    setFolderLimit(LIST_PAGE);
+  }, [folderQuery, openMenu]);
+
+  useEffect(() => {
+    if (graphSettings.mode !== "local" && openMenu === "graphFolder") {
+      setOpenMenu(null);
+    }
+  }, [graphSettings.mode, openMenu]);
 
   useEffect(() => {
     if (result) sessionStorage.setItem(SEARCH_RESULT_KEY, JSON.stringify(result));
@@ -273,6 +310,16 @@ export function AskPage() {
       alive = false;
     };
   }, [memoryEpoch]);
+
+  useEffect(() => {
+    if (graphSettings.mode !== "local" || graphItems.length === 0) return;
+    const nextId = localFocusId();
+    if (nextId === graphSettings.focusItemId) return;
+    updateGraphSettings({
+      ...graphSettings,
+      focusItemId: nextId,
+    });
+  }, [graphItems, graphSettings.mode, graphSettings.focusItemId]);
 
   useEffect(() => {
     if (mode !== "chat") return;
@@ -599,6 +646,18 @@ export function AskPage() {
               mode: "network",
               focusKind: kind,
               limit: GRAPH_ALL_LIMIT,
+            });
+            setOpenMenu(null);
+          }}
+          onOpenFolder={(itemId) => {
+            navigate(`/memory?id=${encodeURIComponent(itemId)}`);
+          }}
+          onFocusFolder={(itemId) => {
+            updateGraphSettings({
+              ...graphSettings,
+              mode: "local",
+              focusKind: null,
+              focusItemId: itemId,
             });
             setOpenMenu(null);
           }}
@@ -980,57 +1039,239 @@ export function AskPage() {
                       >
                         {t("ask.graphAll")}
                       </button>
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={graphSettings.mode === "local"}
+                        className={`ask-menu-item${
+                          graphSettings.mode === "local" ? " is-selected" : ""
+                        }`}
+                        onClick={() => {
+                          updateGraphSettings({
+                            ...graphSettings,
+                            mode: "local",
+                            focusKind: null,
+                            focusItemId: localFocusId(),
+                          });
+                          setOpenMenu(null);
+                        }}
+                      >
+                        {t("ask.graphLocal")}
+                      </button>
                     </div>
                   )}
                 </div>
 
-                <div className={`ask-pill${openMenu === "graphKinds" ? " is-open" : ""}`}>
-                  <button
-                    type="button"
-                    className="ask-pill-btn"
-                    aria-haspopup="listbox"
-                    aria-expanded={openMenu === "graphKinds"}
-                    tabIndex={mode === "search" ? 0 : -1}
-                    onClick={() =>
-                      setOpenMenu((cur) => (cur === "graphKinds" ? null : "graphKinds"))
-                    }
-                  >
-                    <span className="ask-pill-label">{t("ask.graphTypes")}</span>
-                    <IconChevron className="ask-pill-chevron" />
-                  </button>
-                  {mode === "search" && openMenu === "graphKinds" && (
-                    <div className="ask-menu ask-menu-tags" aria-label={t("ask.graphTypes")}>
-                      <ClearableInput
-                        ref={tagSearchRef}
-                        className="ask-tag-search"
-                        value={tagQuery}
-                        onChange={setTagQuery}
-                        placeholder={t("ask.tagSearch")}
-                        aria-label={t("ask.tagSearch")}
-                        autoComplete="off"
-                      />
-                      <div className="ask-tag-list" role="listbox" aria-label={t("ask.graphTypes")}>
-                        {visibleGraphTags.map((kind) => {
-                          const selected = graphShowsAll || graphSettings.kinds.includes(kind);
-                          return (
-                            <button
-                              key={kind}
-                              type="button"
-                              role="option"
-                              aria-selected={selected}
-                              className={`ask-menu-item${selected ? " is-selected" : ""}`}
-                              onClick={() => toggleGraphTag(kind)}
-                            >
-                              {tagMark(kind)}
-                            </button>
-                          );
-                        })}
-                        {visibleGraphTags.length === 0 && (
-                          <p className="ask-tag-empty">{t("ask.tagEmpty")}</p>
-                        )}
+                <div
+                  className={`ask-graph-tools${graphSettings.mode === "local" ? " is-local" : ""}`}
+                >
+                  <div className="ask-graph-tools-flip">
+                    <div
+                      className="ask-graph-tools-set is-plain"
+                      aria-hidden={graphSettings.mode === "local"}
+                    >
+                      <div
+                        className={`ask-pill${
+                          graphSettings.mode !== "local" && openMenu === "graphKinds" ? " is-open" : ""
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          className="ask-pill-btn"
+                          aria-haspopup="listbox"
+                          aria-expanded={graphSettings.mode !== "local" && openMenu === "graphKinds"}
+                          tabIndex={mode === "search" && graphSettings.mode !== "local" ? 0 : -1}
+                          onClick={() =>
+                            setOpenMenu((cur) => (cur === "graphKinds" ? null : "graphKinds"))
+                          }
+                        >
+                          <span className="ask-pill-label">{t("ask.graphTypes")}</span>
+                          <IconChevron className="ask-pill-chevron" />
+                        </button>
+                        {mode === "search" &&
+                          graphSettings.mode !== "local" &&
+                          openMenu === "graphKinds" && (
+                            <div className="ask-menu ask-menu-tags" aria-label={t("ask.graphTypes")}>
+                              <ClearableInput
+                                ref={tagSearchRef}
+                                className="ask-tag-search"
+                                value={tagQuery}
+                                onChange={setTagQuery}
+                                placeholder={t("ask.tagSearch")}
+                                aria-label={t("ask.tagSearch")}
+                                autoComplete="off"
+                              />
+                              <div className="ask-tag-list" role="listbox" aria-label={t("ask.graphTypes")}>
+                                {visibleGraphTags.map((kind) => {
+                                  const selected = graphShowsAll || graphSettings.kinds.includes(kind);
+                                  return (
+                                    <button
+                                      key={kind}
+                                      type="button"
+                                      role="option"
+                                      aria-selected={selected}
+                                      className={`ask-menu-item${selected ? " is-selected" : ""}`}
+                                      onClick={() => toggleGraphTag(kind)}
+                                    >
+                                      {tagMark(kind)}
+                                    </button>
+                                  );
+                                })}
+                                {visibleGraphTags.length === 0 && (
+                                  <p className="ask-tag-empty">{t("ask.tagEmpty")}</p>
+                                )}
+                              </div>
+                              {matchedGraphTags.length > visibleGraphTags.length && (
+                                <button
+                                  type="button"
+                                  className="ask-menu-item ask-menu-more"
+                                  onClick={() => setTagLimit((cur) => cur + LIST_PAGE)}
+                                >
+                                  {t("ask.loadMore")}
+                                </button>
+                              )}
+                            </div>
+                          )}
                       </div>
                     </div>
-                  )}
+                    <div
+                      className="ask-graph-tools-set is-local"
+                      aria-hidden={graphSettings.mode !== "local"}
+                    >
+                      <div className={`ask-pill${openMenu === "graphFolder" ? " is-open" : ""}`}>
+                        <button
+                          type="button"
+                          className="ask-pill-btn"
+                          aria-haspopup="listbox"
+                          aria-expanded={openMenu === "graphFolder"}
+                          tabIndex={mode === "search" && graphSettings.mode === "local" ? 0 : -1}
+                          onClick={() =>
+                            setOpenMenu((cur) => (cur === "graphFolder" ? null : "graphFolder"))
+                          }
+                        >
+                          <span className="ask-pill-label">
+                            {t("ask.graphFolder")}
+                            {localFolderTitle ? ` · ${localFolderTitle}` : ""}
+                          </span>
+                          <IconChevron className="ask-pill-chevron" />
+                        </button>
+                        {mode === "search" &&
+                          graphSettings.mode === "local" &&
+                          openMenu === "graphFolder" && (
+                            <div className="ask-menu ask-menu-chats" aria-label={t("ask.graphFolder")}>
+                              <ClearableInput
+                                ref={folderSearchRef}
+                                className="ask-tag-search"
+                                value={folderQuery}
+                                onChange={setFolderQuery}
+                                placeholder={t("ask.folderSearch")}
+                                aria-label={t("ask.folderSearch")}
+                                autoComplete="off"
+                              />
+                              <div className="ask-tag-list" role="listbox" aria-label={t("ask.graphFolder")}>
+                                {visibleGraphFolders.map((item) => (
+                                  <button
+                                    key={item.id}
+                                    type="button"
+                                    role="option"
+                                    aria-selected={item.id === graphSettings.focusItemId}
+                                    className={`ask-menu-item${
+                                      item.id === graphSettings.focusItemId ? " is-selected" : ""
+                                    }`}
+                                    onClick={() => {
+                                      updateGraphSettings({
+                                        ...graphSettings,
+                                        mode: "local",
+                                        focusKind: null,
+                                        focusItemId: item.id,
+                                      });
+                                      setOpenMenu(null);
+                                    }}
+                                  >
+                                    {item.title}
+                                  </button>
+                                ))}
+                                {visibleGraphFolders.length === 0 && (
+                                  <p className="ask-tag-empty">{t("ask.tagEmpty")}</p>
+                                )}
+                              </div>
+                              {matchedGraphFolders.length > visibleGraphFolders.length && (
+                                <button
+                                  type="button"
+                                  className="ask-menu-item ask-menu-more"
+                                  onClick={() => setFolderLimit((cur) => cur + LIST_PAGE)}
+                                >
+                                  {t("ask.loadMore")}
+                                </button>
+                              )}
+                            </div>
+                          )}
+                      </div>
+                      <div
+                        className={`ask-pill${
+                          graphSettings.mode === "local" && openMenu === "graphKinds" ? " is-open" : ""
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          className="ask-pill-btn"
+                          aria-haspopup="listbox"
+                          aria-expanded={graphSettings.mode === "local" && openMenu === "graphKinds"}
+                          tabIndex={mode === "search" && graphSettings.mode === "local" ? 0 : -1}
+                          onClick={() =>
+                            setOpenMenu((cur) => (cur === "graphKinds" ? null : "graphKinds"))
+                          }
+                        >
+                          <span className="ask-pill-label">{t("ask.graphTypes")}</span>
+                          <IconChevron className="ask-pill-chevron" />
+                        </button>
+                        {mode === "search" &&
+                          graphSettings.mode === "local" &&
+                          openMenu === "graphKinds" && (
+                            <div className="ask-menu ask-menu-tags" aria-label={t("ask.graphTypes")}>
+                              <ClearableInput
+                                ref={tagSearchRef}
+                                className="ask-tag-search"
+                                value={tagQuery}
+                                onChange={setTagQuery}
+                                placeholder={t("ask.tagSearch")}
+                                aria-label={t("ask.tagSearch")}
+                                autoComplete="off"
+                              />
+                              <div className="ask-tag-list" role="listbox" aria-label={t("ask.graphTypes")}>
+                                {visibleGraphTags.map((kind) => {
+                                  const selected = graphShowsAll || graphSettings.kinds.includes(kind);
+                                  return (
+                                    <button
+                                      key={kind}
+                                      type="button"
+                                      role="option"
+                                      aria-selected={selected}
+                                      className={`ask-menu-item${selected ? " is-selected" : ""}`}
+                                      onClick={() => toggleGraphTag(kind)}
+                                    >
+                                      {tagMark(kind)}
+                                    </button>
+                                  );
+                                })}
+                                {visibleGraphTags.length === 0 && (
+                                  <p className="ask-tag-empty">{t("ask.tagEmpty")}</p>
+                                )}
+                              </div>
+                              {matchedGraphTags.length > visibleGraphTags.length && (
+                                <button
+                                  type="button"
+                                  className="ask-menu-item ask-menu-more"
+                                  onClick={() => setTagLimit((cur) => cur + LIST_PAGE)}
+                                >
+                                  {t("ask.loadMore")}
+                                </button>
+                              )}
+                            </div>
+                          )}
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>

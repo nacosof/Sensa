@@ -59,6 +59,7 @@ import { prefetchMedia } from "./mediaCache";
 import { searchMemory, type SearchHit, type SearchHitKind } from "./searchHits";
 import { FolderFind } from "./FolderFind";
 import { textLinksToTitle } from "./folderLinks";
+import { MemoryBehind } from "./MemoryBehind";
 import { NoteCanvas, type DropPoint } from "./NoteCanvas";
 import { FolderLinkPreview, useFolderLinkPreview } from "./FolderLinkPreview";
 import { SplitFolderPane, type SplitFolderPaneHandle } from "./SplitFolderPane";
@@ -88,11 +89,6 @@ const KIND_LABEL: Record<SearchHitKind, "globalSearch.folder" | "globalSearch.ta
 };
 
 const LAST_FOLDER_KEY = "mmc.memory.lastId";
-
-function readLastFolderId() {
-  const id = localStorage.getItem(LAST_FOLDER_KEY)?.trim() ?? "";
-  return id || null;
-}
 
 function writeLastFolderId(id: string | null) {
   if (id) localStorage.setItem(LAST_FOLDER_KEY, id);
@@ -182,9 +178,7 @@ export function MemoryPage() {
   const [items, setItems] = useState<MemoryItem[]>([]);
   const folderPreview = useFolderLinkPreview(items);
   const [fileIndex, setFileIndex] = useState<MemoryFileIndexItem[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(
-    () => params.get("id") || readLastFolderId(),
-  );
+  const [selectedId, setSelectedId] = useState<string | null>(() => params.get("id"));
   const [findNodeId, setFindNodeId] = useState<string | null>(null);
   const [files, setFiles] = useState<StoredFileDto[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -420,9 +414,7 @@ export function MemoryPage() {
         const fromUrl = paramsIdRef.current;
         if (fromUrl && list.some((item) => item.id === fromUrl)) return fromUrl;
         if (cur && list.some((item) => item.id === cur)) return cur;
-        const stored = readLastFolderId();
-        if (stored && list.some((item) => item.id === stored)) return stored;
-        return list[0]?.id ?? null;
+        return null;
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -2638,6 +2630,7 @@ export function MemoryPage() {
             )
           : null}
 
+        {selectedId ? (
         <div
           className={`memory-main${
             splitPreview || extraOpen ? " is-split" : ""
@@ -2776,6 +2769,9 @@ export function MemoryPage() {
           {renderExtraPane(2)}
           {renderExtraPane(3)}
         </div>
+        ) : (
+          <MemoryBehind />
+        )}
       </div>
 
       {lightboxIndex != null && mediaFiles.length > 0 && (

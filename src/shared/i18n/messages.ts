@@ -70,6 +70,8 @@ export type MessageKey =
   | "ask.thinking"
   | "ask.searching"
   | "ask.openFolder"
+  | "ask.openFolderInMenu"
+  | "ask.openLocalGraph"
   | "ask.deleteChat"
   | "ask.createChatFailed"
   | "ask.newChat"
@@ -86,7 +88,11 @@ export type MessageKey =
   | "ask.graphTypes"
   | "ask.tagSearch"
   | "ask.tagEmpty"
+  | "ask.loadMore"
   | "ask.graphAll"
+  | "ask.graphLocal"
+  | "ask.graphFolder"
+  | "ask.folderSearch"
   | "timeline.title"
   | "timeline.empty"
   | "timeline.subtitle"
@@ -389,6 +395,8 @@ const ru: Record<MessageKey, string> = {
   "ask.thinking": "Думаю",
   "ask.searching": "Ищу",
   "ask.openFolder": "Перейти",
+  "ask.openFolderInMenu": "Перейти в папку",
+  "ask.openLocalGraph": "Перейти в локальный граф папки",
   "ask.deleteChat": "Удалить",
   "ask.createChatFailed": "Не удалось создать чат.",
   "ask.newChat": "Новый чат",
@@ -405,7 +413,11 @@ const ru: Record<MessageKey, string> = {
   "ask.graphTypes": "Теги",
   "ask.tagSearch": "Найти тег",
   "ask.tagEmpty": "Ничего не нашлось",
+  "ask.loadMore": "Загрузить ещё",
   "ask.graphAll": "Все",
+  "ask.graphLocal": "Локальный",
+  "ask.graphFolder": "Папка",
+  "ask.folderSearch": "Найти папку",
   "timeline.title": "Timeline",
   "timeline.empty": "Пока пусто. Добавь первую запись.",
   "timeline.subtitle": "История сохранения по дням.",
@@ -469,7 +481,7 @@ const ru: Record<MessageKey, string> = {
   "memory.tags": "Теги",
   "memory.pinFolder": "Закрепить",
   "memory.unpinFolder": "Открепить",
-  "memory.createInside": "Папка внутри",
+  "memory.createInside": "Создать подпапку",
   "memory.newFolder": "Новая папка",
   "memory.expandFolder": "Раскрыть",
   "memory.collapseFolder": "Скрыть",
@@ -709,6 +721,8 @@ const en: Record<MessageKey, string> = {
   "ask.thinking": "Thinking",
   "ask.searching": "Searching",
   "ask.openFolder": "Open",
+  "ask.openFolderInMenu": "Open folder",
+  "ask.openLocalGraph": "Open folder local graph",
   "ask.deleteChat": "Delete",
   "ask.createChatFailed": "Could not create chat.",
   "ask.newChat": "New chat",
@@ -725,7 +739,11 @@ const en: Record<MessageKey, string> = {
   "ask.graphTypes": "Tags",
   "ask.tagSearch": "Find a tag",
   "ask.tagEmpty": "Nothing found",
+  "ask.loadMore": "Load more",
   "ask.graphAll": "All",
+  "ask.graphLocal": "Local",
+  "ask.graphFolder": "Folder",
+  "ask.folderSearch": "Find a folder",
   "timeline.title": "Timeline",
   "timeline.empty": "Nothing yet. Add the first entry.",
   "timeline.subtitle": "Save history by day.",
@@ -789,7 +807,7 @@ const en: Record<MessageKey, string> = {
   "memory.tags": "Tags",
   "memory.pinFolder": "Pin",
   "memory.unpinFolder": "Unpin",
-  "memory.createInside": "Folder inside",
+  "memory.createInside": "Create subfolder",
   "memory.newFolder": "New folder",
   "memory.expandFolder": "Expand",
   "memory.collapseFolder": "Collapse",

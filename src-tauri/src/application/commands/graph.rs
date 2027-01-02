@@ -14,6 +14,7 @@ pub fn memory_graph(
         kinds: None,
         limit: None,
         focus_kind: None,
+        focus_item_id: None,
         focus_id: None,
         depth: None,
         pool: None,

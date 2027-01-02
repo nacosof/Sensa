@@ -14,6 +14,8 @@ pub struct GraphNodeDto {
     pub cluster: bool,
     #[serde(default)]
     pub count: u32,
+    #[serde(default)]
+    pub item_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -45,6 +47,8 @@ pub struct GraphQuery {
     pub limit: Option<u32>,
     #[serde(default)]
     pub focus_kind: Option<String>,
+    #[serde(default)]
+    pub focus_item_id: Option<String>,
     #[serde(default)]
     pub focus_id: Option<i32>,
     #[serde(default)]

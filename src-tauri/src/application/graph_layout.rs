@@ -32,6 +32,7 @@ struct Body {
     degree: u32,
     cluster: bool,
     count: u32,
+    item_id: String,
 }
 
 pub fn build_memory_graph(items: &[MemoryItem], query: &GraphQuery) -> MemoryGraphDto {
@@ -47,6 +48,14 @@ pub fn build_memory_graph(items: &[MemoryItem], query: &GraphQuery) -> MemoryGra
         "network" => {
             let limit = query.limit.unwrap_or(NETWORK_DEFAULT).clamp(40, 30_000) as usize;
             build_network(items, &kinds, focus_kind.as_deref(), limit)
+        }
+        "local" => {
+            let focus_item_id = query
+                .focus_item_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            build_local(items, &kinds, focus_item_id)
         }
         _ => build_overview(items, &kinds),
     }
@@ -131,6 +140,7 @@ fn build_overview(items: &[MemoryItem], kinds: &[String]) -> MemoryGraphDto {
         degree: 0,
         cluster: false,
         count: total,
+        item_id: String::new(),
     });
 
     let mut links: Vec<(i32, i32)> = Vec::new();
@@ -153,6 +163,7 @@ fn build_overview(items: &[MemoryItem], kinds: &[String]) -> MemoryGraphDto {
             degree: 0,
             cluster: true,
             count,
+            item_id: String::new(),
         });
         links.push((-1, cluster_id(i)));
     }
@@ -206,7 +217,7 @@ fn build_overview(items: &[MemoryItem], kinds: &[String]) -> MemoryGraphDto {
     }
 
     apply_degrees(&mut bodies, &links);
-    relax(&mut bodies, &links, mid, world, 70);
+    relax(&mut bodies, &links, mid, world, 70, -1);
     finish(bodies, links, world, "overview", total)
 }
 
@@ -247,6 +258,7 @@ fn build_network(
         degree: 0,
         cluster: false,
         count: total,
+        item_id: String::new(),
     });
 
     let mut id_by_uuid = HashMap::<&str, i32>::new();
@@ -267,6 +279,7 @@ fn build_network(
             degree: 0,
             cluster: false,
             count: 1,
+            item_id: item.id.clone(),
         });
     }
 
@@ -324,8 +337,157 @@ fn build_network(
     }
 
     let iterations = layout_iterations(bodies.len());
-    relax(&mut bodies, &links, mid, world, iterations);
+    relax(&mut bodies, &links, mid, world, iterations, -1);
     finish(bodies, links, world, "network", total)
+}
+
+fn build_local(items: &[MemoryItem], kinds: &[String], focus_item_id: Option<&str>) -> MemoryGraphDto {
+    let total = items.len() as u32;
+    let visible: Vec<&MemoryItem> = items
+        .iter()
+        .filter(|item| item_visible(item, kinds))
+        .collect();
+    let focus = focus_item_id
+        .and_then(|id| items.iter().find(|item| item.id == id))
+        .or_else(|| visible.first().copied())
+        .or_else(|| items.first());
+    let Some(focus) = focus else {
+        return finish(Vec::new(), Vec::new(), 1400.0, "local", total);
+    };
+
+    let mut title_to_item = HashMap::<String, &MemoryItem>::new();
+    for item in items {
+        let key = item.title.trim().to_lowercase();
+        if !key.is_empty() {
+            title_to_item.entry(key).or_insert(item);
+        }
+    }
+
+    let mut selected_ids = HashSet::<String>::new();
+    selected_ids.insert(focus.id.clone());
+    for title in folder_link_titles(&focus.body) {
+        if let Some(target) = title_to_item.get(&title.to_lowercase()) {
+            if target.id != focus.id && item_visible(target, kinds) {
+                selected_ids.insert(target.id.clone());
+            }
+        }
+    }
+    let focus_title = focus.title.trim().to_lowercase();
+    if !focus_title.is_empty() {
+        for item in items {
+            if item.id == focus.id || !item_visible(item, kinds) {
+                continue;
+            }
+            if folder_link_titles(&item.body)
+                .iter()
+                .any(|title| title.to_lowercase() == focus_title)
+            {
+                selected_ids.insert(item.id.clone());
+            }
+        }
+    }
+    let parent_id = focus.parent_id.trim();
+    if !parent_id.is_empty() {
+        if let Some(parent) = items.iter().find(|item| item.id == parent_id) {
+            if item_visible(parent, kinds) {
+                selected_ids.insert(parent.id.clone());
+            }
+        }
+    }
+    for item in items {
+        if item.parent_id.trim() == focus.id && item_visible(item, kinds) {
+            selected_ids.insert(item.id.clone());
+        }
+    }
+
+    let selected: Vec<&MemoryItem> = items
+        .iter()
+        .filter(|item| selected_ids.contains(&item.id))
+        .collect();
+    let world = 1400.0;
+    let mid = world * 0.5;
+    let mut rng = Rng(12042 + selected.len() as u32);
+    let mut bodies = Vec::with_capacity(selected.len());
+    let mut id_by_uuid = HashMap::<&str, i32>::new();
+    for (i, item) in selected.iter().enumerate() {
+        let id = i as i32;
+        id_by_uuid.insert(item.id.as_str(), id);
+        let is_focus = item.id == focus.id;
+        let angle = rng.next_f32() * std::f32::consts::TAU;
+        let dist = if is_focus {
+            0.0
+        } else {
+            180.0 + rng.next_f32() * 90.0
+        };
+        bodies.push(Body {
+            id,
+            tag: primary_tag(item),
+            title: item.title.clone(),
+            x: mid + angle.cos() * dist,
+            y: mid + angle.sin() * dist,
+            vx: 0.0,
+            vy: 0.0,
+            r: if is_focus { 10.0 } else { 4.2 },
+            degree: 0,
+            cluster: false,
+            count: 1,
+            item_id: item.id.clone(),
+        });
+    }
+
+    let mut title_to_id = HashMap::<String, i32>::new();
+    for item in &selected {
+        let key = item.title.trim().to_lowercase();
+        if !key.is_empty() {
+            if let Some(&id) = id_by_uuid.get(item.id.as_str()) {
+                title_to_id.entry(key).or_insert(id);
+            }
+        }
+    }
+
+    let mut links: Vec<(i32, i32)> = Vec::new();
+    let mut seen = HashSet::<(i32, i32)>::new();
+    for item in &selected {
+        let Some(&id) = id_by_uuid.get(item.id.as_str()) else {
+            continue;
+        };
+        for title in folder_link_titles(&item.body) {
+            if let Some(&other) = title_to_id.get(&title.to_lowercase()) {
+                if other != id {
+                    push_unique_link(&mut links, &mut seen, id, other);
+                }
+            }
+        }
+        let parent = item.parent_id.trim();
+        if !parent.is_empty() {
+            if let Some(&other) = id_by_uuid.get(parent) {
+                if other != id {
+                    push_unique_link(&mut links, &mut seen, id, other);
+                }
+            }
+        }
+    }
+
+    apply_degrees(&mut bodies, &links);
+    let max_degree = bodies
+        .iter()
+        .filter(|body| body.item_id != focus.id)
+        .map(|body| body.degree)
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    let pin_id = id_by_uuid.get(focus.id.as_str()).copied().unwrap_or(0);
+    for body in &mut bodies {
+        if body.id == pin_id {
+            body.r = 10.0;
+        } else {
+            let t = (body.degree as f32 / max_degree as f32).sqrt();
+            body.r = 3.6 + t * 3.6;
+        }
+    }
+
+    relax(&mut bodies, &links, mid, world, 70, pin_id);
+    finish(bodies, links, world, "local", total)
 }
 
 fn push_unique_link(
@@ -373,6 +535,7 @@ fn finish(
             degree: b.degree,
             cluster: b.cluster,
             count: b.count,
+            item_id: b.item_id,
         })
         .collect();
 
@@ -395,7 +558,14 @@ fn finish(
     }
 }
 
-fn relax(bodies: &mut [Body], links: &[(i32, i32)], mid: f32, world: f32, iterations: usize) {
+fn relax(
+    bodies: &mut [Body],
+    links: &[(i32, i32)],
+    mid: f32,
+    world: f32,
+    iterations: usize,
+    pin_id: i32,
+) {
     let n = bodies.len();
     if n == 0 {
         return;
@@ -474,7 +644,7 @@ fn relax(bodies: &mut [Body], links: &[(i32, i32)], mid: f32, world: f32, iterat
         }
 
         for (i, body) in bodies.iter_mut().enumerate() {
-            if body.id == -1 {
+            if body.id == pin_id {
                 body.x = mid;
                 body.y = mid;
                 body.vx = 0.0;

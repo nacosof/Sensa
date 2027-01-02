@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { NowPlaying } from "../../features/memory/AudioPlayer";
 import { GlobalSearch } from "../../features/memory/GlobalSearch";
 import { QuickOpen } from "../../features/memory/QuickOpen";
@@ -11,6 +11,7 @@ import { matchesAction } from "../shortcuts";
 import { useT } from "../i18n/useT";
 import { IconChevron, IconMemory, IconPlus, IconSearch, IconSettings, IconTimeline, IconTools } from "../ui/icons";
 import { TitleBar } from "./TitleBar";
+import { readLastMainPath, rememberMainPath } from "./lastMainPath";
 import { useSideNav } from "./useSideNav";
 
 export function AppShell() {
@@ -19,8 +20,12 @@ export function AppShell() {
   const { openCapture } = useCaptureModal();
   const { width, collapsed, resizing, showLabels, toggleCollapsed, startResize } = useSideNav();
   const location = useLocation();
+  const navigate = useNavigate();
   const onMemory = location.pathname.startsWith("/memory");
   const [navOpen, setNavOpen] = useState(false);
+  const lastMainPath = readLastMainPath();
+  const memoryFolderOpen = Boolean(new URLSearchParams(location.search).get("id"));
+  const previewMainNav = onMemory && navOpen && !memoryFolderOpen;
 
   useEffect(() => {
     watchModKeys();
@@ -49,6 +54,10 @@ export function AppShell() {
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [onMemory]);
+
+  useEffect(() => {
+    rememberMainPath(location.pathname);
+  }, [location.pathname]);
 
   useEffect(() => {
     setNavOpen(false);
@@ -80,7 +89,16 @@ export function AppShell() {
               <NavLink
                 to="/"
                 end
-                className="nav-btn"
+                className={({ isActive }) =>
+                  `nav-btn${
+                    isActive ||
+                    (previewMainNav &&
+                      !lastMainPath.startsWith("/timeline") &&
+                      !lastMainPath.startsWith("/tools"))
+                      ? " active"
+                      : ""
+                  }`
+                }
                 title={t("nav.ask")}
                 tabIndex={collapsed || (onMemory && !navOpen) ? -1 : undefined}
                 aria-hidden={onMemory && !navOpen}
@@ -88,34 +106,32 @@ export function AppShell() {
                 <IconSearch />
                 {showLabels && <span>{t("nav.ask")}</span>}
               </NavLink>
-              {onMemory ? (
-                <button
-                  type="button"
-                  className={`nav-btn nav-btn-memory${navOpen ? " is-open" : ""}`}
-                  title={t("nav.memory")}
-                  aria-expanded={navOpen}
-                  aria-controls="side-nav-menu"
-                  tabIndex={collapsed ? -1 : undefined}
-                  onClick={() => setNavOpen((open) => !open)}
-                >
-                  <IconMemory />
-                  {showLabels && <span>{t("nav.memory")}</span>}
-                  <IconChevron className="nav-menu-chevron" />
-                </button>
-              ) : (
-                <NavLink
-                  to="/memory"
-                  className="nav-btn"
-                  title={t("nav.memory")}
-                  tabIndex={collapsed ? -1 : undefined}
-                >
-                  <IconMemory />
-                  {showLabels && <span>{t("nav.memory")}</span>}
-                </NavLink>
-              )}
+              <button
+                type="button"
+                className={`nav-btn nav-btn-memory${
+                  onMemory && navOpen ? " is-open" : ""
+                }`}
+                title={t("nav.memory")}
+                aria-expanded={onMemory ? navOpen : undefined}
+                aria-controls={onMemory ? "side-nav-menu" : undefined}
+                tabIndex={collapsed ? -1 : undefined}
+                onClick={() => {
+                  if (!onMemory) {
+                    navigate("/memory");
+                    return;
+                  }
+                  setNavOpen((open) => !open);
+                }}
+              >
+                <IconMemory />
+                {showLabels && <span>{t("nav.memory")}</span>}
+                <IconChevron className="nav-menu-chevron" />
+              </button>
               <NavLink
                 to="/timeline"
-                className="nav-btn"
+                className={({ isActive }) =>
+                  `nav-btn${isActive || (previewMainNav && lastMainPath.startsWith("/timeline")) ? " active" : ""}`
+                }
                 title={t("nav.timeline")}
                 tabIndex={collapsed || (onMemory && !navOpen) ? -1 : undefined}
                 aria-hidden={onMemory && !navOpen}
@@ -125,7 +141,9 @@ export function AppShell() {
               </NavLink>
               <NavLink
                 to="/tools"
-                className="nav-btn"
+                className={({ isActive }) =>
+                  `nav-btn${isActive || (previewMainNav && lastMainPath.startsWith("/tools")) ? " active" : ""}`
+                }
                 title={t("nav.tools")}
                 tabIndex={collapsed || (onMemory && !navOpen) ? -1 : undefined}
                 aria-hidden={onMemory && !navOpen}

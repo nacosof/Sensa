@@ -24,7 +24,7 @@ Save materials from different sources, ask questions against your knowledge base
 
 ### What it does
 
-- **Ask** — memory graph by tags, search, and AI chat
+- **Ask** — memory graph with overview, all, and local views, search, and AI chat
 - **Memory** — folders and nested folders with photos, music, files, and notes on a canvas; tags, folder links, and search
 - **Timeline** — save history in time order
 - **Tools** — photo and video conversion to other formats; conversion to MP3, WAV, FLAC, AAC, OGG, M4A; PDF to DOCX, JPG, PNG, TXT, and DOCX to PDF; QR code, password, and UUID generators

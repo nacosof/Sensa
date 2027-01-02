@@ -6,6 +6,7 @@ export type GraphSettings = {
   mode: GraphMode;
   kinds: GraphKind[];
   focusKind: GraphKind | null;
+  focusItemId: string | null;
   limit: number;
 };
 
@@ -24,6 +25,7 @@ const DEFAULTS: GraphSettings = {
   mode: "overview",
   kinds: [],
   focusKind: null,
+  focusItemId: null,
   limit: GRAPH_ALL_LIMIT,
 };
 
@@ -32,7 +34,7 @@ function isTag(value: unknown): value is GraphKind {
 }
 
 function isMode(value: unknown): value is GraphMode {
-  return value === "overview" || value === "network";
+  return value === "overview" || value === "network" || value === "local";
 }
 
 export function showsAllTags(kinds: string[]) {
@@ -49,10 +51,15 @@ export function loadGraphSettings(): GraphSettings {
       ? parsed.kinds.filter(isTag).map((kind) => kind.trim().toLowerCase())
       : [];
     const focusKind = isTag(parsed.focusKind) ? parsed.focusKind.trim().toLowerCase() : null;
+    const focusItemId =
+      typeof parsed.focusItemId === "string" && parsed.focusItemId.trim()
+        ? parsed.focusItemId.trim()
+        : null;
     return {
       mode,
       kinds,
       focusKind,
+      focusItemId,
       limit: mode === "network" && focusKind === null ? GRAPH_ALL_LIMIT : DEFAULTS.limit,
     };
   } catch {
