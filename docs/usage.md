@@ -22,6 +22,8 @@ Useful actions:
 
 - Drop files from the computer into a folder, or paste with `Ctrl+V`.
 - Double-click text to edit it.
+- Text can use Markdown: `# heading`, `- list`, `- [ ] task`, `**bold**`, `*italic*`, `` `code` ``. While editing, the marks stay visible. After you leave edit mode, the text is shown formatted.
+- To skip the marks, select text while editing and right-click: Bold, Italic, Heading, List, Task, and Code are in the menu.
 - `Ctrl` and click selects several objects. A marquee can select several at once.
 - `Ctrl` + mouse wheel, or `+` / `-`, resizes the selected object or the one under the cursor.
 - `Ctrl+C` copies the selection, including a photo, so you can paste it into another app.

@@ -143,6 +143,12 @@ export type MessageKey =
   | "memory.attachHere"
   | "memory.editText"
   | "memory.insertLink"
+  | "memory.mdBold"
+  | "memory.mdItalic"
+  | "memory.mdHeading"
+  | "memory.mdList"
+  | "memory.mdTask"
+  | "memory.mdCode"
   | "memory.openLink"
   | "memory.select"
   | "memory.deselect"
@@ -468,6 +474,12 @@ const ru: Record<MessageKey, string> = {
   "memory.attachHere": "Прикрепить",
   "memory.editText": "Изменить",
   "memory.insertLink": "Вставить ссылку",
+  "memory.mdBold": "Жирный",
+  "memory.mdItalic": "Курсив",
+  "memory.mdHeading": "Заголовок",
+  "memory.mdList": "Список",
+  "memory.mdTask": "Дело",
+  "memory.mdCode": "Код",
   "memory.openLink": "Перейти",
   "memory.select": "Выделить",
   "memory.deselect": "Снять выделение",
@@ -794,6 +806,12 @@ const en: Record<MessageKey, string> = {
   "memory.attachHere": "Attach",
   "memory.editText": "Edit",
   "memory.insertLink": "Insert link",
+  "memory.mdBold": "Bold",
+  "memory.mdItalic": "Italic",
+  "memory.mdHeading": "Heading",
+  "memory.mdList": "List",
+  "memory.mdTask": "Task",
+  "memory.mdCode": "Code",
   "memory.openLink": "Open",
   "memory.select": "Select",
   "memory.deselect": "Deselect",

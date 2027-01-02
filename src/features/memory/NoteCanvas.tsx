@@ -19,7 +19,13 @@ import {
   IconPlay,
   IconTrash,
 } from "../../shared/ui/icons";
-import { canvasTextParts, findFolderByTitle, shortenUrl } from "./folderLinks";
+import { findFolderByTitle } from "./folderLinks";
+import {
+  applyMarkdownBlock,
+  applyMarkdownWrap,
+  renderNoteMarkdown,
+  toggleNoteTask,
+} from "./noteMarkdown";
 import { FolderLinkPreview, useFolderLinkPreview } from "./FolderLinkPreview";
 import { paneMemoryIdAtPoint } from "./paneHit";
 import { useAudioPlayer, type AudioTrack } from "./AudioPlayer";
@@ -60,6 +66,7 @@ type TextMenuState = {
   x: number;
   y: number;
   url?: string;
+  format?: { start: number; end: number };
 };
 
 type EmptyMenuState = {
@@ -165,14 +172,6 @@ function isMultiSelectModifier(event: { ctrlKey: boolean; metaKey: boolean }) {
   return isApplePlatform() ? event.metaKey : event.ctrlKey;
 }
 
-function escapeHtml(value: string) {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
 function paintTextEditor(
   el: HTMLDivElement,
   value: string,
@@ -180,28 +179,13 @@ function paintTextEditor(
   folders: NoteFolderOption[],
 ) {
   if (editing) {
-    const viewingLinks = Boolean(el.querySelector(".memory-url-link, .memory-folder-link"));
+    const fromView = el.dataset.paint !== "edit";
     el.dataset.paint = "edit";
-    if (viewingLinks || readEditorText(el) !== value) writeEditorText(el, value);
+    if (fromView || readEditorText(el) !== value) writeEditorText(el, value);
     return;
   }
   const text = compactTextValue(value);
-  const html = canvasTextParts(text)
-    .map((part) => {
-      if (part.url) {
-        const href = escapeHtml(part.url);
-        const label = escapeHtml(shortenUrl(part.url));
-        return `<button type="button" class="memory-url-link" data-url="${href}" title="${href}">${label}</button>`;
-      }
-      if (!part.title) return escapeHtml(part.text);
-      const title = escapeHtml(part.title);
-      const folder = findFolderByTitle(folders, part.title);
-      if (!folder) {
-        return `<span class="memory-folder-link is-missing">${title}</span>`;
-      }
-      return `<button type="button" class="memory-folder-link" data-folder-title="${title}" data-link-folder="${escapeHtml(folder.id)}">${title}</button>`;
-    })
-    .join("");
+  const html = renderNoteMarkdown(text, folders);
   if (el.dataset.paint === `view:${html}`) return;
   el.dataset.paint = `view:${html}`;
   el.innerHTML = html;
@@ -257,6 +241,101 @@ function readEditorText(el: HTMLElement) {
   return value;
 }
 
+function editorPointOffset(el: HTMLElement, container: Node, offset: number) {
+  let total = 0;
+  let done = false;
+  const visit = (node: Node) => {
+    if (done) return;
+    if (node === container) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        total += Math.min(offset, node.nodeValue?.length ?? 0);
+      } else {
+        const children = Array.from(node.childNodes);
+        for (let i = 0; i < offset && i < children.length; i += 1) visit(children[i]);
+      }
+      done = true;
+      return;
+    }
+    if (node.nodeType === Node.TEXT_NODE) {
+      total += node.nodeValue?.length ?? 0;
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    if ((node as HTMLElement).tagName === "BR") {
+      total += 1;
+      return;
+    }
+    node.childNodes.forEach(visit);
+  };
+  el.childNodes.forEach(visit);
+  return total;
+}
+
+function editorSelectionOffsets(el: HTMLElement) {
+  const selection = el.ownerDocument.getSelection();
+  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return null;
+  if (!selection.anchorNode || !selection.focusNode) return null;
+  if (!el.contains(selection.anchorNode) || !el.contains(selection.focusNode)) return null;
+  const range = selection.getRangeAt(0);
+  const start = editorPointOffset(el, range.startContainer, range.startOffset);
+  const end = editorPointOffset(el, range.endContainer, range.endOffset);
+  if (start === end) return null;
+  return { start: Math.min(start, end), end: Math.max(start, end) };
+}
+
+function placeEditorSelection(el: HTMLElement, start: number, end: number) {
+  const doc = el.ownerDocument;
+  const selection = doc.getSelection();
+  if (!selection) return;
+  let seen = 0;
+  let startNode: Node | null = null;
+  let startOffset = 0;
+  let endNode: Node | null = null;
+  let endOffset = 0;
+  const visit = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const length = node.nodeValue?.length ?? 0;
+      if (!startNode && seen + length >= start) {
+        startNode = node;
+        startOffset = start - seen;
+      }
+      if (!endNode && seen + length >= end) {
+        endNode = node;
+        endOffset = end - seen;
+      }
+      seen += length;
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    if ((node as HTMLElement).tagName === "BR") {
+      const parent = node.parentNode;
+      const children = parent ? Array.from(parent.childNodes) : [];
+      const index = children.indexOf(node as ChildNode);
+      if (!startNode && seen + 1 >= start) {
+        startNode = parent;
+        startOffset = index + (start > seen ? 1 : 0);
+      }
+      if (!endNode && seen + 1 >= end) {
+        endNode = parent;
+        endOffset = index + (end > seen ? 1 : 0);
+      }
+      seen += 1;
+      return;
+    }
+    node.childNodes.forEach(visit);
+  };
+  el.childNodes.forEach(visit);
+  if (!startNode || !endNode) {
+    caretToEnd(el);
+    return;
+  }
+  const range = doc.createRange();
+  range.setStart(startNode, startOffset);
+  range.setEnd(endNode, endOffset);
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
 function writeEditorText(el: HTMLElement, value: string) {
   const doc = el.ownerDocument;
   el.replaceChildren();
@@ -270,6 +349,22 @@ function writeEditorText(el: HTMLElement, value: string) {
 
 function isWordChar(value: string) {
   return /[\p{L}\p{N}_]/u.test(value);
+}
+
+function placeCaretAtPoint(el: HTMLElement, x: number, y: number) {
+  const doc = el.ownerDocument;
+  const selection = doc.getSelection();
+  if (!selection) return;
+  const point =
+    typeof doc.caretRangeFromPoint === "function" ? doc.caretRangeFromPoint(x, y) : null;
+  if (!point || !el.contains(point.startContainer)) {
+    caretToEnd(el);
+    return;
+  }
+  const range = point.cloneRange();
+  range.collapse(true);
+  selection.removeAllRanges();
+  selection.addRange(range);
 }
 
 function placeCaretAfterWord(el: HTMLElement, x: number, y: number) {
@@ -451,10 +546,9 @@ function fileIdsKey(files: StoredFileDto[]) {
   return files.map((file) => file.id).join("\0");
 }
 
-function menuPos(clientX: number, clientY: number) {
+function menuPos(clientX: number, clientY: number, height = 120) {
   const pad = 8;
   const width = 220;
-  const height = 120;
   const x = Math.min(clientX, window.innerWidth - width - pad);
   const y = Math.min(clientY, window.innerHeight - height - pad);
   return { x: Math.max(pad, x), y: Math.max(pad, y) };
@@ -571,6 +665,7 @@ export function NoteCanvas({
   const [activeTextId, setActiveTextId] = useState<string | null>(null);
   const activeTextIdRef = useRef<string | null>(null);
   const focusNewTextRef = useRef(false);
+  const editCaretPointRef = useRef<{ x: number; y: number } | null>(null);
   const foldersRef = useRef(folders);
   foldersRef.current = folders;
   const dragRef = useRef<DragState | null>(null);
@@ -774,10 +869,15 @@ export function NoteCanvas({
     const el = textRefs.current[activeTextId];
     if (!el) return;
     focusNewTextRef.current = false;
+    const point = editCaretPointRef.current;
+    editCaretPointRef.current = null;
     el.focus({ preventScroll: true });
-    caretToEnd(el);
+    if (point) placeCaretAtPoint(el, point.x, point.y);
+    else caretToEnd(el);
     window.requestAnimationFrame(() => {
-      if (textRefs.current[activeTextId] === el) caretToEnd(el);
+      if (textRefs.current[activeTextId] !== el) return;
+      if (point) placeCaretAtPoint(el, point.x, point.y);
+      else caretToEnd(el);
     });
   }, [activeTextId, nodes]);
 
@@ -1308,11 +1408,39 @@ export function NoteCanvas({
       toggleSelected(textId);
       return;
     }
-    const pos = menuPos(event.clientX, event.clientY);
     textMenuPointRef.current = { x: event.clientX, y: event.clientY };
     const urlEl = (event.target as HTMLElement).closest(".memory-url-link");
     const url = urlEl instanceof HTMLElement ? urlEl.dataset.url : undefined;
-    setMenu({ kind: "text", textId, ...pos, url });
+    const el = textRefs.current[textId];
+    const format =
+      activeTextIdRef.current === textId && el ? editorSelectionOffsets(el) ?? undefined : undefined;
+    const pos = menuPos(event.clientX, event.clientY, format ? 310 : url ? 160 : 120);
+    setMenu({ kind: "text", textId, ...pos, url, format });
+  }
+
+  function applyTextFormat(kind: "bold" | "italic" | "code" | "heading" | "list" | "task") {
+    if (!menu || menu.kind !== "text" || !menu.format) return;
+    const id = menu.textId;
+    const range = menu.format;
+    setMenu(null);
+    const el = textRefs.current[id];
+    const node = nodesRef.current.find((item) => item.id === id);
+    if (!el || node?.type !== "text") return;
+    const current = el.dataset.paint === "edit" ? readEditorText(el) : node.value;
+    const next =
+      kind === "bold"
+        ? applyMarkdownWrap(current, range.start, range.end, "**")
+        : kind === "italic"
+          ? applyMarkdownWrap(current, range.start, range.end, "*")
+          : kind === "code"
+            ? applyMarkdownWrap(current, range.start, range.end, "`")
+            : applyMarkdownBlock(current, range.start, range.end, kind);
+    rememberTextEdit(next.value);
+    writeEditorText(el, next.value);
+    el.dataset.paint = "edit";
+    updateNode(id, { value: next.value } as Partial<CanvasNode>);
+    el.focus({ preventScroll: true });
+    placeEditorSelection(el, next.start, next.end);
   }
 
   function insertTextLink(id: string) {
@@ -1363,11 +1491,16 @@ export function NoteCanvas({
     if (activeTextIdRef.current === id) {
       const el = textRefs.current[id];
       if (!el) return;
+      const point = editCaretPointRef.current;
+      editCaretPointRef.current = null;
       el.focus({ preventScroll: true });
-      caretToEnd(el);
+      if (point) placeCaretAtPoint(el, point.x, point.y);
+      else caretToEnd(el);
       focusNewTextRef.current = false;
       window.requestAnimationFrame(() => {
-        if (textRefs.current[id] === el) caretToEnd(el);
+        if (textRefs.current[id] !== el) return;
+        if (point) placeCaretAtPoint(el, point.x, point.y);
+        else caretToEnd(el);
       });
       return;
     }
@@ -1846,7 +1979,8 @@ export function NoteCanvas({
     if (disabled || event.button !== 0) return;
     folderPreview.hidePreview();
     if (dragRef.current || resizeRef.current || marqueeRef.current) return;
-    if ((event.target as HTMLElement).closest(".memory-free-fold, .memory-file-open")) return;
+    if ((event.target as HTMLElement).closest(".memory-free-fold, .memory-file-open, .memory-md-task"))
+      return;
     pendingFolderLinkRef.current = null;
     if (multiSelectActive(event)) {
       startMarquee(event, node.id);
@@ -2067,8 +2201,10 @@ export function NoteCanvas({
               onPointerDown={(event) => startDrag(node, event)}
               onDoubleClick={(event) => {
                 if (disabled || event.button !== 0) return;
+                if ((event.target as HTMLElement).closest(".memory-md-task")) return;
                 event.preventDefault();
                 event.stopPropagation();
+                editCaretPointRef.current = { x: event.clientX, y: event.clientY };
                 beginEditText(node.id);
               }}
               onContextMenu={(event) => onTextContextMenu(node.id, event)}
@@ -2109,6 +2245,14 @@ export function NoteCanvas({
                 }}
                 onClick={(event) => {
                   if (activeTextId === node.id || dragMovedRef.current) return;
+                  const task = (event.target as HTMLElement).closest(".memory-md-task");
+                  if (task instanceof HTMLElement && task.dataset.task != null) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    const next = toggleNoteTask(node.value, Number(task.dataset.task));
+                    updateNode(node.id, { value: next } as Partial<CanvasNode>);
+                    return;
+                  }
                   const urlLink = (event.target as HTMLElement).closest(".memory-url-link");
                   if (urlLink instanceof HTMLElement && urlLink.dataset.url) {
                     event.preventDefault();
@@ -2283,6 +2427,9 @@ export function NoteCanvas({
           className="memory-file-menu"
           style={{ left: menu.x, top: menu.y }}
           role="menu"
+          onMouseDown={(event) => {
+            if (activeTextIdRef.current === menu.textId) event.preventDefault();
+          }}
         >
           {menu.url ? (
             <button
@@ -2298,6 +2445,58 @@ export function NoteCanvas({
               {t("memory.openLink")}
             </button>
           ) : null}
+          {menu.format ? (
+            <>
+              <button
+                type="button"
+                className="memory-file-menu-item"
+                role="menuitem"
+                onClick={() => applyTextFormat("bold")}
+              >
+                {t("memory.mdBold")}
+              </button>
+              <button
+                type="button"
+                className="memory-file-menu-item"
+                role="menuitem"
+                onClick={() => applyTextFormat("italic")}
+              >
+                {t("memory.mdItalic")}
+              </button>
+              <button
+                type="button"
+                className="memory-file-menu-item"
+                role="menuitem"
+                onClick={() => applyTextFormat("heading")}
+              >
+                {t("memory.mdHeading")}
+              </button>
+              <button
+                type="button"
+                className="memory-file-menu-item"
+                role="menuitem"
+                onClick={() => applyTextFormat("list")}
+              >
+                {t("memory.mdList")}
+              </button>
+              <button
+                type="button"
+                className="memory-file-menu-item"
+                role="menuitem"
+                onClick={() => applyTextFormat("task")}
+              >
+                {t("memory.mdTask")}
+              </button>
+              <button
+                type="button"
+                className="memory-file-menu-item"
+                role="menuitem"
+                onClick={() => applyTextFormat("code")}
+              >
+                {t("memory.mdCode")}
+              </button>
+            </>
+          ) : null}
           <button
             type="button"
             className="memory-file-menu-item"
@@ -2310,18 +2509,20 @@ export function NoteCanvas({
           >
             {selected.has(menu.textId) ? t("memory.deselect") : t("memory.select")}
           </button>
-          <button
-            type="button"
-            className="memory-file-menu-item"
-            role="menuitem"
-            onClick={() => {
-              const id = menu.textId;
-              setMenu(null);
-              beginEditText(id);
-            }}
-          >
-            {t("memory.editText")}
-          </button>
+          {activeTextId === menu.textId ? null : (
+            <button
+              type="button"
+              className="memory-file-menu-item"
+              role="menuitem"
+              onClick={() => {
+                const id = menu.textId;
+                setMenu(null);
+                beginEditText(id);
+              }}
+            >
+              {t("memory.editText")}
+            </button>
+          )}
           <button
             type="button"
             className="memory-file-menu-item"
