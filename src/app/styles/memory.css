@@ -1224,11 +1224,15 @@ h3.memory-md-h {
   width: 14px;
   height: 14px;
   margin-top: 0.28em;
-  border: 1px solid var(--line);
+  border: 1px solid color-mix(in srgb, var(--ink) 46%, var(--line));
   border-radius: 4px;
   background: transparent;
   padding: 0;
   cursor: pointer;
+}
+
+[data-theme="paper"] .memory-md-task {
+  border-color: color-mix(in srgb, var(--ink) 52%, var(--line));
 }
 
 .memory-md-task.is-on {

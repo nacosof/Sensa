@@ -83,6 +83,16 @@ body,
   background: var(--bg);
 }
 
+::selection {
+  background: color-mix(in srgb, var(--accent) 42%, var(--surface));
+  color: var(--ink);
+}
+
+[data-theme="paper"] ::selection {
+  background: color-mix(in srgb, var(--ink) 38%, var(--surface));
+  color: var(--ink);
+}
+
 button,
 input {
   font: inherit;
